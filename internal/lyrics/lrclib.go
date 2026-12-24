@@ -193,7 +193,7 @@ func (c *Client) EnrichBatch(ctx context.Context, candidates []ai.Candidate, max
 				Region:   item.Region,
 				Genre:    item.Genre,
 				Subgenre: item.Subgenre,
-				Lang:     item.Lang,
+				Lang:     DetectLang(excerpt, item.Lang),
 				Lyrics:   excerpt,
 			})
 			mu.Unlock()
@@ -246,4 +246,64 @@ func ExtractExcerpt(raw string) string {
 		start = len(lines) - excerptLines
 	}
 	return strings.Join(lines[start:start+excerptLines], "\n")
+}
+
+var (
+	enStopwords = map[string]struct{}{
+		"the": {}, "and": {}, "you": {}, "that": {}, "with": {}, "for": {}, "this": {},
+		"have": {}, "from": {}, "your": {}, "i'm": {}, "it's": {}, "don't": {}, "can't": {},
+		"we": {}, "she": {}, "he": {}, "they": {}, "know": {}, "feel": {}, "like": {},
+		"my": {}, "me": {}, "are": {}, "was": {}, "but": {}, "all": {}, "not": {},
+		"just": {}, "want": {}, "still": {}, "about": {}, "everything": {}, "there's": {},
+	}
+	idStopwords = map[string]struct{}{
+		"yang": {}, "dan": {}, "aku": {}, "kamu": {}, "kau": {}, "tidak": {}, "tak": {},
+		"ini": {}, "itu": {}, "untuk": {}, "dengan": {}, "kita": {}, "dia": {}, "ada": {},
+		"bisa": {}, "dalam": {}, "dari": {}, "rasa": {}, "hati": {}, "cinta": {}, "selalu": {},
+		"semua": {}, "ku": {}, "mu": {}, "akan": {}, "jadi": {}, "bila": {}, "saat": {},
+		"hanya": {}, "pernah": {}, "masih": {}, "karena": {}, "jangan": {}, "sudah": {},
+		"kowe": {}, "ora": {}, "sing": {}, "atiku": {}, "nanging": {},
+	}
+)
+
+// DetectLang infers the spoken language directly from the actual lyrics text
+// (e.g., Indonesian indie bands singing in English, or English K-Pop songs).
+func DetectLang(lyrics, fallbackLang string) string {
+	var hangul, kana int
+	for _, r := range lyrics {
+		switch {
+		case r >= 0xAC00 && r <= 0xD7AF:
+			hangul++
+		case (r >= 0x3040 && r <= 0x309F) || (r >= 0x30A0 && r <= 0x30FF):
+			kana++
+		}
+	}
+	if hangul >= 4 {
+		return "ko"
+	}
+	if kana >= 4 {
+		return "ja"
+	}
+
+	var enScore, idScore int
+	for _, raw := range strings.Fields(strings.ToLower(lyrics)) {
+		w := strings.Trim(raw, `",.!?;:()[]`)
+		if _, ok := enStopwords[w]; ok {
+			enScore++
+		}
+		if _, ok := idStopwords[w]; ok {
+			idScore++
+		}
+	}
+
+	if enScore >= 3 && enScore > idScore*2 {
+		return "en"
+	}
+	if idScore >= 3 && idScore > enScore*2 {
+		return "id"
+	}
+	if fallbackLang != "" {
+		return fallbackLang
+	}
+	return "en"
 }

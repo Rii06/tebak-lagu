@@ -40,3 +40,25 @@ func TestExtractExcerptRejectsTooShort(t *testing.T) {
 		t.Fatalf("expected empty excerpt for filler-only lyrics, got %q", ex)
 	}
 }
+
+func TestDetectLangFromActualLyrics(t *testing.T) {
+	enLyrics := "The same song on repeat\nYou can call me anything you want\nIt's fine by me\nI feel like I've known you for ages"
+	if got := DetectLang(enLyrics, "id"); got != "en" {
+		t.Fatalf("expected 'en' for English lyrics even when fallback is 'id', got %q", got)
+	}
+
+	idLyrics := "Sebab kau terlalu indah dari sekedar kata\nDunia berhenti sejenak menikmati indahmu\nDan apabila tak bersamamu"
+	if got := DetectLang(idLyrics, "en"); got != "id" {
+		t.Fatalf("expected 'id' for Indonesian lyrics, got %q", got)
+	}
+
+	koLyrics := "사랑을 했다 우리가 만나\n지우지 못할 추억이 됐다"
+	if got := DetectLang(koLyrics, "en"); got != "ko" {
+		t.Fatalf("expected 'ko' for Hangul lyrics, got %q", got)
+	}
+
+	jaLyrics := "教えて 教えてよ その仕組みを\n僕の中に誰がいるの"
+	if got := DetectLang(jaLyrics, "en"); got != "ja" {
+		t.Fatalf("expected 'ja' for Japanese lyrics, got %q", got)
+	}
+}
