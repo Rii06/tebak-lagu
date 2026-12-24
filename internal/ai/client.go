@@ -1,0 +1,309 @@
+package ai
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+// Config holds OpenAI-compatible provider credentials and endpoint.
+type Config struct {
+	BaseURL string `json:"baseUrl"`
+	Model   string `json:"model"`
+	APIKey  string `json:"apiKey"`
+}
+
+// BatchRequest describes what kind of songs to generate.
+type BatchRequest struct {
+	Region        string
+	Genre         string
+	Subgenre      string
+	Era           string
+	Difficulty    string
+	CustomPrompt  string
+	ExcludeTitles []string
+	Count         int
+}
+
+// Candidate is a song suggested by the AI before lyrics enrichment.
+type Candidate struct {
+	Title    string `json:"title"`
+	Artist   string `json:"artist"`
+	Year     int    `json:"year"`
+	Region   string `json:"region"`
+	Genre    string `json:"genre"`
+	Subgenre string `json:"subgenre"`
+	Lang     string `json:"lang"`
+}
+
+// Client calls OpenAI-compatible chat completion APIs.
+type Client struct {
+	HTTPClient *http.Client
+}
+
+// NewClient creates an AI client with a 25s timeout.
+func NewClient() *Client {
+	return &Client{
+		HTTPClient: &http.Client{Timeout: 25 * time.Second},
+	}
+}
+
+// ValidateBaseURL ensures only https:// or local http:// endpoints are allowed.
+func ValidateBaseURL(raw string) error {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return errors.New("base URL kosong")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return errors.New("format base URL tidak valid")
+	}
+	switch u.Scheme {
+	case "https":
+		return nil
+	case "http":
+		host := strings.ToLower(u.Hostname())
+		if host == "localhost" || host == "127.0.0.1" {
+			return nil
+		}
+		return errors.New("base URL harus menggunakan https:// (kecuali localhost)")
+	default:
+		return errors.New("skema base URL tidak didukung")
+	}
+}
+
+type chatRequest struct {
+	Model       string        `json:"model"`
+	Temperature float64       `json:"temperature"`
+	MaxTokens   int           `json:"max_tokens"`
+	Messages    []chatMessage `json:"messages"`
+}
+
+type chatMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+type chatResponse struct {
+	Choices []struct {
+		Message struct {
+			Content string `json:"content"`
+		} `json:"message"`
+	} `json:"choices"`
+	Error *struct {
+		Message string `json:"message"`
+	} `json:"error,omitempty"`
+}
+
+// GenerateBatch asks the LLM for a diverse list of songs matching req.
+func (c *Client) GenerateBatch(ctx context.Context, cfg Config, req BatchRequest) ([]Candidate, error) {
+	if strings.TrimSpace(cfg.APIKey) == "" {
+		return nil, errors.New("API key AI kosong")
+	}
+	if err := ValidateBaseURL(cfg.BaseURL); err != nil {
+		return nil, err
+	}
+	model := strings.TrimSpace(cfg.Model)
+	if model == "" {
+		model = "deepseek-chat"
+	}
+	count := req.Count
+	if count <= 0 || count > 20 {
+		count = 14
+	}
+
+	endpoint := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/") + "/chat/completions"
+
+	payload := chatRequest{
+		Model:       model,
+		Temperature: 0.95,
+		MaxTokens:   1200,
+		Messages: []chatMessage{
+			{
+				Role: "system",
+				Content: "Kamu adalah kurator musik profesional untuk game Tebak Lagu. " +
+					"Tugasmu HANYA mengembalikan JSON array valid tanpa teks tambahan, tanpa komentar. " +
+					"Setiap elemen objek wajib memiliki field: title, artist, year (integer), region, genre, subgenre, lang (kode ISO 2 huruf: id, en, ko, atau ja). " +
+					"Semua lagu harus nyata, memiliki lirik vokal (bukan instrumental), dan setiap lagu wajib dari artis yang BERBEDA.",
+			},
+			{
+				Role:    "user",
+				Content: buildUserPrompt(req, count),
+			},
+		},
+	}
+
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Authorization", "Bearer "+strings.TrimSpace(cfg.APIKey))
+
+	resp, err := c.HTTPClient.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("gagal menghubungi AI API: %w", err)
+	}
+	defer resp.Body.Close()
+
+	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
+	if err != nil {
+		return nil, err
+	}
+
+	var parsed chatResponse
+	if err := json.Unmarshal(respBytes, &parsed); err != nil {
+		if resp.StatusCode >= 400 {
+			return nil, fmt.Errorf("AI API error HTTP %d", resp.StatusCode)
+		}
+		return nil, fmt.Errorf("respons AI tidak valid: %w", err)
+	}
+	if resp.StatusCode >= 400 {
+		msg := fmt.Sprintf("AI API error HTTP %d", resp.StatusCode)
+		if parsed.Error != nil && parsed.Error.Message != "" {
+			msg = parsed.Error.Message
+		}
+		return nil, errors.New(msg)
+	}
+	if len(parsed.Choices) == 0 {
+		return nil, errors.New("AI tidak mengembalikan pilihan lagu")
+	}
+
+	return ParseCandidates(parsed.Choices[0].Message.Content, req.ExcludeTitles)
+}
+
+func buildUserPrompt(req BatchRequest, count int) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Buatkan daftar %d lagu nyata yang variatif (jangan terlalu klise, semua artis harus berbeda).\n", count)
+
+	if cp := strings.TrimSpace(req.CustomPrompt); cp != "" {
+		fmt.Fprintf(&b, "Permintaan utama user: %s\n", cp)
+	} else {
+		if req.Region != "" && !strings.EqualFold(req.Region, "Semua") {
+			fmt.Fprintf(&b, "- Wilayah/Bahasa: %s\n", req.Region)
+		}
+		if req.Genre != "" && !strings.EqualFold(req.Genre, "Semua") {
+			fmt.Fprintf(&b, "- Genre: %s\n", req.Genre)
+		}
+		if req.Subgenre != "" && !strings.EqualFold(req.Subgenre, "Semua") {
+			fmt.Fprintf(&b, "- Subgenre: %s\n", req.Subgenre)
+		}
+		if req.Era != "" && !strings.EqualFold(req.Era, "Semua Era") {
+			fmt.Fprintf(&b, "- Era/Tahun: %s (tahun saat ini %d)\n", req.Era, time.Now().Year())
+		}
+	}
+
+	if req.Difficulty != "" {
+		fmt.Fprintf(&b, "- Tingkat kesulitan: %s\n", req.Difficulty)
+	}
+
+	if len(req.ExcludeTitles) > 0 {
+		limit := req.ExcludeTitles
+		if len(limit) > 40 {
+			limit = limit[len(limit)-40:]
+		}
+		fmt.Fprintf(&b, "- JANGAN sertakan lagu berikut karena sudah dimainkan: %s\n", strings.Join(limit, ", "))
+	}
+
+	b.WriteString("Kembalikan HANYA JSON array: [{\"title\":\"...\",\"artist\":\"...\",\"year\":2023,\"region\":\"Indonesia\",\"genre\":\"Pop\",\"subgenre\":\"Pop Galau\",\"lang\":\"id\"}]")
+	return b.String()
+}
+
+// ParseCandidates extracts a JSON array of songs from raw LLM output,
+// removes excluded titles, and deduplicates by title and artist.
+func ParseCandidates(content string, excludeTitles []string) ([]Candidate, error) {
+	cleaned := strings.TrimSpace(content)
+	cleaned = strings.TrimPrefix(cleaned, "```json")
+	cleaned = strings.TrimPrefix(cleaned, "```")
+	cleaned = strings.TrimSuffix(cleaned, "```")
+	cleaned = strings.TrimSpace(cleaned)
+
+	start := strings.Index(cleaned, "[")
+	end := strings.LastIndex(cleaned, "]")
+	if start == -1 || end == -1 || end <= start {
+		return nil, errors.New("JSON array tidak ditemukan pada respons AI")
+	}
+	jsonSlice := cleaned[start : end+1]
+
+	var raw []Candidate
+	if err := json.Unmarshal([]byte(jsonSlice), &raw); err != nil {
+		return nil, fmt.Errorf("gagal parse JSON lagu dari AI: %w", err)
+	}
+
+	excluded := make(map[string]struct{}, len(excludeTitles))
+	for _, t := range excludeTitles {
+		excluded[strings.ToLower(strings.TrimSpace(t))] = struct{}{}
+	}
+
+	seenTitles := make(map[string]struct{})
+	seenArtists := make(map[string]struct{})
+	var out []Candidate
+
+	for _, c := range raw {
+		c.Title = strings.TrimSpace(c.Title)
+		c.Artist = strings.TrimSpace(c.Artist)
+		if c.Title == "" || c.Artist == "" {
+			continue
+		}
+		tl := strings.ToLower(c.Title)
+		al := strings.ToLower(c.Artist)
+		if _, skip := excluded[tl]; skip {
+			continue
+		}
+		if _, dup := seenTitles[tl]; dup {
+			continue
+		}
+		if _, dupArtist := seenArtists[al]; dupArtist {
+			continue
+		}
+		c.Lang = normalizeLang(c.Lang, c.Region)
+		if c.Region == "" {
+			c.Region = "Campuran"
+		}
+		if c.Genre == "" {
+			c.Genre = "Pop"
+		}
+		seenTitles[tl] = struct{}{}
+		seenArtists[al] = struct{}{}
+		out = append(out, c)
+	}
+
+	if len(out) == 0 {
+		return nil, errors.New("tidak ada kandidat lagu valid dari respons AI")
+	}
+	return out, nil
+}
+
+func normalizeLang(lang, region string) string {
+	l := strings.ToLower(strings.TrimSpace(lang))
+	if len(l) >= 2 {
+		l = l[:2]
+	}
+	switch l {
+	case "id", "en", "ko", "ja":
+		return l
+	}
+	r := strings.ToLower(region)
+	switch {
+	case strings.Contains(r, "indo"):
+		return "id"
+	case strings.Contains(r, "k-pop") || strings.Contains(r, "korea"):
+		return "ko"
+	case strings.Contains(r, "j-pop") || strings.Contains(r, "anime") || strings.Contains(r, "jepang"):
+		return "ja"
+	default:
+		return "en"
+	}
+}

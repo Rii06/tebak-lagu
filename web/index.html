@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tebak Lagu — Suara Robot</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true">🤖</span>
+        <div>
+          <h1>Tebak Lagu</h1>
+          <p class="subtitle">Suara Robot Ala Google Translate</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <label class="mod-switch" title="Aktifkan agar jawaban langsung terlihat untuk koreksi">
+          <input type="checkbox" id="moderatorToggle" />
+          <span class="slider"></span>
+          <span class="mod-label">Mode Moderator</span>
+        </label>
+
+        <button type="button" id="openSettingsBtn" class="btn btn-ghost">
+          <span id="aiStatusDot" class="status-dot"></span>
+          Pengaturan AI
+        </button>
+      </div>
+    </header>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <main class="layout">
+      <!-- Panel Pilihan Lagu -->
+      <section class="card controls-card">
+        <div class="section-head">
+          <h2>Pilih Kategori Lagu</h2>
+          <span id="sourceBadge" class="badge">Siap</span>
+        </div>
+
+        <div class="field">
+          <label for="customPrompt">Prompt Bebas AI <span class="hint">(opsional — prioritas utama jika diisi)</span></label>
+          <div class="prompt-row">
+            <input
+              type="text"
+              id="customPrompt"
+              placeholder="Contoh: Lagu pop Indonesia 3 tahun terakhir yang viral"
+              autocomplete="off"
+            />
+            <button type="button" id="clearPromptBtn" class="btn btn-ghost btn-sm" title="Hapus prompt">✕</button>
+          </div>
+          <div class="chips" id="presetChips">
+            <button type="button" class="chip" data-prompt="Lagu pop Indonesia 3 tahun terakhir">Pop Indo 3 Thn Terakhir</button>
+            <button type="button" class="chip" data-prompt="Lagu band galau Indonesia era 2000an">Galau Indo 2000an</button>
+            <button type="button" class="chip" data-prompt="Lagu Barat populer 3 tahun terakhir yang viral di TikTok">Barat Viral</button>
+            <button type="button" class="chip" data-prompt="Lagu K-Pop populer generasi 3 dan 4">K-Pop Gen 3 &amp; 4</button>
+            <button type="button" class="chip" data-prompt="Opening anime shounen legendaris dan populer">OST Anime</button>
+            <button type="button" class="chip" data-prompt="Lagu dangdut koplo Jawa populer">Dangdut Koplo</button>
+          </div>
+        </div>
+
+        <div class="filter-grid">
+          <div class="field">
+            <label for="regionSelect">Wilayah / Bahasa</label>
+            <select id="regionSelect">
+              <option value="Semua">Semua Wilayah</option>
+              <option value="Indonesia">Indonesia</option>
+              <option value="Barat">Barat / Inggris</option>
+              <option value="K-Pop">K-Pop</option>
+              <option value="J-Pop/Anime">J-Pop / Anime</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="genreSelect">Genre</label>
+            <select id="genreSelect">
+              <option value="Semua">Semua Genre</option>
+              <option value="Pop">Pop</option>
+              <option value="Rock">Rock</option>
+              <option value="Indie/Folk">Indie / Folk</option>
+              <option value="R&B/Hip-Hop">R&amp;B / Hip-Hop</option>
+              <option value="Ballad/Galau">Ballad / Galau</option>
+              <option value="Dangdut/Koplo">Dangdut / Koplo</option>
+              <option value="EDM">EDM</option>
+              <option value="OST/Anime">OST / Anime</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="subgenreSelect">Subgenre</label>
+            <select id="subgenreSelect">
+              <option value="Semua">Semua Subgenre</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="eraSelect">Era / Tahun</label>
+            <select id="eraSelect">
+              <option value="Semua Era">Semua Era</option>
+              <option value="3 Tahun Terakhir">3 Tahun Terakhir</option>
+              <option value="2020-an">2020-an</option>
+              <option value="2010-an">2010-an</option>
+              <option value="2000-an">2000-an</option>
+              <option value="90-an">90-an</option>
+              <option value="Klasik (<1990)">Klasik (&lt;1990)</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="difficultySelect">Popularitas</label>
+            <select id="difficultySelect">
+              <option value="Hits Populer">Hits Populer</option>
+              <option value="Campuran" selected>Campuran</option>
+              <option value="Agak Susah / Deep Cut">Agak Susah</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="cta-row">
+          <button type="button" id="nextSongBtn" class="btn btn-primary btn-lg">
+            🎲 Acak Lagu
+          </button>
+          <span id="queueInfo" class="queue-info"></span>
+        </div>
+      </section>
+
+      <!-- Panggung Game -->
+      <section class="card stage-card" id="stageCard">
+        <div id="emptyState" class="empty-state">
+          <div class="empty-emoji">🎤</div>
+          <h3>Siap Mulai Tebak Lagu?</h3>
+          <p>Pilih kategori atau ketik prompt bebas di atas, lalu tekan <strong>Acak Lagu</strong>. Suara robot akan membacakan potongan liriknya!</p>
+        </div>
+
+        <div id="activeStage" class="hidden">
+          <div class="stage-meta">
+            <span id="songMetaPill" class="pill">-</span>
+            <button type="button" id="toggleLyricsBtn" class="btn btn-ghost btn-sm">
+              🙈 Sembunyikan Lirik
+            </button>
+          </div>
+
+          <!-- Lirik -->
+          <div class="lyrics-box" id="lyricsBox">
+            <p id="lyricsText" class="lyrics-text"></p>
+            <div id="lyricsHiddenOverlay" class="lyrics-hidden hidden">
+              Lirik disembunyikan — dengarkan suara robotnya!
+            </div>
+          </div>
+
+          <!-- Kontrol Suara Robot -->
+          <div class="tts-panel">
+            <div class="tts-buttons">
+              <button type="button" id="playBtn" class="btn btn-accent">
+                ▶ Putar Suara Robot
+              </button>
+              <button type="button" id="stopBtn" class="btn btn-ghost" disabled>
+                ⏹ Berhenti
+              </button>
+              <label class="inline-check">
+                <input type="checkbox" id="forceIndoAccent" />
+                <span>Paksa Aksen Indo (Google Translate)</span>
+              </label>
+            </div>
+
+            <div class="tts-sliders">
+              <label class="slider-field">
+                <span>Kecepatan: <strong id="rateVal">1.0x</strong></span>
+                <input type="range" id="rateSlider" min="0.7" max="1.5" step="0.05" value="1.0" />
+              </label>
+              <label class="slider-field">
+                <span>Pitch: <strong id="pitchVal">1.0</strong></span>
+                <input type="range" id="pitchSlider" min="0.6" max="1.4" step="0.05" value="1.0" />
+              </label>
+            </div>
+            <div id="ttsStatus" class="tts-status"></div>
+          </div>
+
+          <!-- Panel Jawaban -->
+          <div class="answer-panel" id="answerPanel">
+            <div id="playerAnswerBar" class="answer-bar">
+              <button type="button" id="revealAnswerBtn" class="btn btn-reveal">
+                👀 Lihat Jawaban
+              </button>
+            </div>
+
+            <div id="answerContent" class="answer-content hidden">
+              <div class="answer-header">
+                <span id="answerBadge" class="answer-badge">Jawaban</span>
+                <button type="button" id="blurAnswerBtn" class="btn btn-ghost btn-sm hidden">
+                  👁 Blur Sementara
+                </button>
+              </div>
+              <div id="answerDetails" class="answer-details">
+                <div class="answer-title" id="answerTitle">-</div>
+                <div class="answer-artist" id="answerArtist">-</div>
+                <div class="answer-sub" id="answerSub">-</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal Pengaturan AI -->
+  <div id="settingsModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="modal-backdrop" id="modalBackdrop"></div>
+    <div class="modal-content card">
+      <div class="section-head">
+        <h2 id="settingsTitle">Pengaturan AI (Opsional)</h2>
+        <button type="button" id="closeSettingsBtn" class="btn btn-ghost btn-sm">✕</button>
+      </div>
+      <p class="modal-desc">
+        Hubungkan API LLM (OpenAI-compatible) agar katalog lagu tak terbatas &amp; mendukung prompt bebas. API Key disimpan lokal di browser ini saja.
+      </p>
+      <div id="serverKeyNotice" class="server-key-note hidden">
+        ✅ Server sudah memiliki API Key bawaan. Kamu bisa langsung main, atau isi di bawah untuk override.
+      </div>
+
+      <div class="field">
+        <label for="providerPreset">Preset Provider</label>
+        <select id="providerPreset">
+          <option value="deepseek">DeepSeek</option>
+          <option value="openrouter">OpenRouter</option>
+          <option value="groq">Groq</option>
+          <option value="openai">OpenAI</option>
+          <option value="custom">Custom / Localhost</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label for="aiBaseUrl">Base URL</label>
+        <input type="url" id="aiBaseUrl" placeholder="https://api.deepseek.com/v1" />
+      </div>
+
+      <div class="field">
+        <label for="aiModel">Nama Model</label>
+        <input type="text" id="aiModel" placeholder="deepseek-chat" />
+      </div>
+
+      <div class="field">
+        <label for="aiApiKey">API Key</label>
+        <input type="password" id="aiApiKey" placeholder="sk-..." autocomplete="off" />
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" id="clearSettingsBtn" class="btn btn-ghost">Reset</button>
+        <button type="button" id="saveSettingsBtn" class="btn btn-primary">Simpan</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/tts.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

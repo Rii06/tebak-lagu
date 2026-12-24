@@ -1,0 +1,221 @@
+package lyrics
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"math/rand/v2"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"tebak-lagu/internal/ai"
+	"tebak-lagu/internal/fallback"
+)
+
+const defaultLRCLIBBase = "https://lrclib.net"
+
+var (
+	lrcTimestampRe  = regexp.MustCompile(`^\s*\[\d{1,2}:\d{2}(?:\.\d{1,3})?\]\s*`)
+	sectionHeaderRe = regexp.MustCompile(`(?i)^\s*[\[\(]?(verse|chorus|pre-chorus|bridge|intro|outro|hook|reff|interlude|instrumental|part)\b.*[\]\):]?\s*$`)
+)
+
+// Client fetches real song lyrics from LRCLIB.
+type Client struct {
+	BaseURL    string
+	HTTPClient *http.Client
+}
+
+// NewClient creates a LRCLIB client with a 6s per-request timeout.
+func NewClient() *Client {
+	return &Client{
+		BaseURL:    defaultLRCLIBBase,
+		HTTPClient: &http.Client{Timeout: 6 * time.Second},
+	}
+}
+
+type lrclibTrack struct {
+	TrackName    string `json:"trackName"`
+	ArtistName   string `json:"artistName"`
+	PlainLyrics  string `json:"plainLyrics"`
+	SyncedLyrics string `json:"syncedLyrics"`
+	Instrumental bool   `json:"instrumental"`
+}
+
+// FetchExcerpt retrieves a clean 4-line lyric excerpt for the given song.
+func (c *Client) FetchExcerpt(ctx context.Context, title, artist string) (string, error) {
+	base := strings.TrimRight(c.BaseURL, "/")
+	if base == "" {
+		base = defaultLRCLIBBase
+	}
+
+	// 1. Exact lookup via /api/get
+	getURL := base + "/api/get?track_name=" + url.QueryEscape(title) + "&artist_name=" + url.QueryEscape(artist)
+	if track, err := c.fetchSingle(ctx, getURL); err == nil {
+		if ex := pickFromTrack(track); ex != "" {
+			return ex, nil
+		}
+	}
+
+	// 2. Fallback fuzzy lookup via /api/search
+	searchURL := base + "/api/search?q=" + url.QueryEscape(artist+" "+title)
+	tracks, err := c.fetchSearch(ctx, searchURL)
+	if err != nil {
+		return "", err
+	}
+	for _, tr := range tracks {
+		if ex := pickFromTrack(tr); ex != "" {
+			return ex, nil
+		}
+	}
+	return "", errors.New("lirik tidak ditemukan di LRCLIB")
+}
+
+func (c *Client) fetchSingle(ctx context.Context, endpoint string) (lrclibTrack, error) {
+	var tr lrclibTrack
+	body, err := c.doGET(ctx, endpoint)
+	if err != nil {
+		return tr, err
+	}
+	if err := json.Unmarshal(body, &tr); err != nil {
+		return tr, err
+	}
+	return tr, nil
+}
+
+func (c *Client) fetchSearch(ctx context.Context, endpoint string) ([]lrclibTrack, error) {
+	body, err := c.doGET(ctx, endpoint)
+	if err != nil {
+		return nil, err
+	}
+	var tracks []lrclibTrack
+	if err := json.Unmarshal(body, &tracks); err != nil {
+		return nil, err
+	}
+	return tracks, nil
+}
+
+func (c *Client) doGET(ctx context.Context, endpoint string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "TebakLaguRobot/1.0 (https://github.com/tebak-lagu)")
+
+	resp, err := c.HTTPClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, errors.New("lrclib status non-200")
+	}
+	return io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+}
+
+func pickFromTrack(tr lrclibTrack) string {
+	if tr.Instrumental {
+		return ""
+	}
+	raw := tr.PlainLyrics
+	if strings.TrimSpace(raw) == "" {
+		raw = tr.SyncedLyrics
+	}
+	return ExtractExcerpt(raw)
+}
+
+// EnrichBatch fetches LRCLIB lyrics for candidates concurrently (up to maxWorkers)
+// and returns a shuffled slice of playable songs that have verified lyrics.
+func (c *Client) EnrichBatch(ctx context.Context, candidates []ai.Candidate, maxWorkers int) []fallback.Song {
+	if len(candidates) == 0 {
+		return nil
+	}
+	if maxWorkers <= 0 {
+		maxWorkers = 5
+	}
+
+	sem := make(chan struct{}, maxWorkers)
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	var songs []fallback.Song
+
+	for _, cand := range candidates {
+		wg.Add(1)
+		go func(item ai.Candidate) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				return
+			}
+
+			excerpt, err := c.FetchExcerpt(ctx, item.Title, item.Artist)
+			if err != nil || excerpt == "" {
+				return
+			}
+
+			mu.Lock()
+			songs = append(songs, fallback.Song{
+				Title:    item.Title,
+				Artist:   item.Artist,
+				Year:     item.Year,
+				Region:   item.Region,
+				Genre:    item.Genre,
+				Subgenre: item.Subgenre,
+				Lang:     item.Lang,
+				Lyrics:   excerpt,
+			})
+			mu.Unlock()
+		}(cand)
+	}
+
+	wg.Wait()
+
+	rand.Shuffle(len(songs), func(i, j int) {
+		songs[i], songs[j] = songs[j], songs[i]
+	})
+	return songs
+}
+
+// ExtractExcerpt cleans raw or LRC-synced lyrics and returns a 4-line excerpt
+// starting around the chorus/middle section so it's recognizable when spoken by TTS.
+func ExtractExcerpt(raw string) string {
+	raw = strings.ReplaceAll(raw, "\r\n", "\n")
+	rawLines := strings.Split(raw, "\n")
+
+	var lines []string
+	for _, l := range rawLines {
+		l = lrcTimestampRe.ReplaceAllString(l, "")
+		l = strings.TrimSpace(l)
+		if l == "" {
+			continue
+		}
+		if sectionHeaderRe.MatchString(l) {
+			continue
+		}
+		// Skip tiny filler lines like "ooh", "yeah", "ah"
+		if len([]rune(l)) < 5 {
+			continue
+		}
+		lines = append(lines, l)
+	}
+
+	if len(lines) < 2 {
+		return ""
+	}
+	if len(lines) <= 4 {
+		return strings.Join(lines, "\n")
+	}
+
+	// Pick a 4-line window near 30%-45% of the song (typically pre-chorus / chorus).
+	start := len(lines) * 35 / 100
+	if start+4 > len(lines) {
+		start = len(lines) - 4
+	}
+	return strings.Join(lines[start:start+4], "\n")
+}
