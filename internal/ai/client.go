@@ -88,11 +88,12 @@ type thinkingConfig struct {
 }
 
 type chatRequest struct {
-	Model       string          `json:"model"`
-	Temperature float64         `json:"temperature"`
-	MaxTokens   int             `json:"max_tokens"`
-	Thinking    *thinkingConfig `json:"thinking,omitempty"`
-	Messages    []chatMessage   `json:"messages"`
+	Model           string          `json:"model"`
+	Temperature     float64         `json:"temperature"`
+	MaxTokens       int             `json:"max_tokens"`
+	Thinking        *thinkingConfig `json:"thinking,omitempty"`
+	ReasoningEffort string          `json:"reasoning_effort,omitempty"`
+	Messages        []chatMessage   `json:"messages"`
 }
 
 func isDeepSeek(baseURL string) bool {
@@ -205,7 +206,7 @@ func (c *Client) GenerateBatch(ctx context.Context, cfg Config, req BatchRequest
 	payload := chatRequest{
 		Model:       model,
 		Temperature: 0.95,
-		MaxTokens:   2800,
+		MaxTokens:   3500,
 		Messages: []chatMessage{
 			{
 				Role: "system",
@@ -221,16 +222,18 @@ func (c *Client) GenerateBatch(ctx context.Context, cfg Config, req BatchRequest
 		},
 	}
 	if isDeepSeek(cfg.BaseURL) {
-		payload.Thinking = &thinkingConfig{Type: "disabled"}
+		payload.Thinking = &thinkingConfig{Type: "enabled"}
+		payload.ReasoningEffort = "low"
 	}
 
 	resp, respBytes, err := c.doChatRequest(ctx, endpoint, cfg.APIKey, payload)
 	if err != nil {
 		return nil, err
 	}
-	// If a custom DeepSeek-compatible proxy rejects the thinking field with HTTP 400, retry once without it.
-	if resp.StatusCode == http.StatusBadRequest && payload.Thinking != nil {
+	// If a custom DeepSeek-compatible proxy rejects thinking/reasoning_effort with HTTP 400, retry once without them.
+	if resp.StatusCode == http.StatusBadRequest && (payload.Thinking != nil || payload.ReasoningEffort != "") {
 		payload.Thinking = nil
+		payload.ReasoningEffort = ""
 		resp, respBytes, err = c.doChatRequest(ctx, endpoint, cfg.APIKey, payload)
 		if err != nil {
 			return nil, err
