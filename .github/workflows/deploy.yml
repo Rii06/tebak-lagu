@@ -1,0 +1,65 @@
+name: Test & Deploy Tebak Lagu
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+
+      - name: Run Go tests
+        run: go test -v ./...
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup SSH key
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -H "${{ secrets.VPS_HOST }}" >> ~/.ssh/known_hosts
+
+      - name: Sync code & deploy container to VPS
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          tar -czf /tmp/tebak-lagu.tar.gz --exclude=.git --exclude=.env .
+          scp -i ~/.ssh/id_deploy /tmp/tebak-lagu.tar.gz "${VPS_USER}@${VPS_HOST}:/tmp/tebak-lagu.tar.gz"
+          ssh -i ~/.ssh/id_deploy "${VPS_USER}@${VPS_HOST}" 'bash -s' <<'EOF'
+          set -euo pipefail
+          APP_DIR="/opt/projects/tebak-lagu"
+          mkdir -p "$APP_DIR"
+          touch "$APP_DIR/.env"
+          tar -xzf /tmp/tebak-lagu.tar.gz -C "$APP_DIR"
+          rm -f /tmp/tebak-lagu.tar.gz
+
+          docker build -t tebak-lagu:latest "$APP_DIR"
+          docker rm -f tebak-lagu || true
+          docker run -d \
+            --name tebak-lagu \
+            --restart unless-stopped \
+            -p 127.0.0.1:8085:8080 \
+            --env-file "$APP_DIR/.env" \
+            tebak-lagu:latest
+
+          sleep 2
+          curl -fsS http://127.0.0.1:8085/api/health
+          echo ""
+          EOF
