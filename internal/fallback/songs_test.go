@@ -61,3 +61,21 @@ func TestPickRelaxesWhenEmpty(t *testing.T) {
 		t.Fatal("expected fallback relaxation to return songs")
 	}
 }
+
+func TestPickInfersFromCustomPrompt(t *testing.T) {
+	res := Pick(Filter{
+		Region:       "Semua",
+		Genre:        "Semua",
+		Era:          "Semua Era",
+		CustomPrompt: "Lagu pop Indonesia 3 tahun terakhir",
+		CurrentYear:  2026,
+	})
+	if len(res) == 0 {
+		t.Fatal("expected Indonesia Pop recent songs from customPrompt")
+	}
+	for _, s := range res {
+		if s.Region != "Indonesia" || s.Genre != "Pop" || s.Year < 2023 {
+			t.Fatalf("customPrompt filter leaked unrelated song: %+v", s)
+		}
+	}
+}

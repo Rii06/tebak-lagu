@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -52,6 +53,7 @@ func NewHandler(cfg ServerConfig, webFS fs.FS, aiClient *ai.Client, lrcClient *l
 
 	h.mux.HandleFunc("GET /api/health", h.handleHealth)
 	h.mux.HandleFunc("GET /api/config", h.handleConfig)
+	h.mux.HandleFunc("POST /api/ai/test", h.handleAITest)
 	h.mux.HandleFunc("POST /api/songs/batch", h.handleBatch)
 
 	if webFS != nil {
@@ -73,6 +75,28 @@ func (h *Handler) handleConfig(w http.ResponseWriter, r *http.Request) {
 		"hasServerKey":   strings.TrimSpace(h.cfg.DefaultAPIKey) != "",
 		"defaultBaseUrl": h.cfg.DefaultBaseURL,
 		"defaultModel":   h.cfg.DefaultModel,
+	})
+}
+
+func (h *Handler) handleAITest(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 16*1024)
+	defer r.Body.Close()
+
+	var override ai.Config
+	_ = json.NewDecoder(r.Body).Decode(&override)
+
+	aiCfg := h.resolveAIConfig(&override)
+	if err := h.aiClient.TestConnection(r.Context(), aiCfg); err != nil {
+		log.Printf("ai test failed (base=%s model=%s): %v", aiCfg.BaseURL, aiCfg.Model, err)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":    false,
+			"error": err.Error(),
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":    true,
+		"model": aiCfg.Model,
 	})
 }
 
@@ -126,11 +150,13 @@ func (h *Handler) handleBatch(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			// AI succeeded but LRCLIB returned no matches
+			log.Printf("ai batch ok (%d candidates) but lrclib returned 0 matches", len(candidates))
 			h.writeFallback(w, req, "Lirik dari LRCLIB tidak ditemukan untuk batch AI ini; menggunakan katalog lokal sementara.")
 			return
 		}
 		notice := "Gagal menghubungi AI; beralih ke katalog lokal."
 		if err != nil {
+			log.Printf("ai batch failed (base=%s model=%s): %v", aiCfg.BaseURL, aiCfg.Model, err)
 			notice = fmt.Sprintf("AI gagal (%s); beralih ke katalog lokal.", err.Error())
 		}
 		h.writeFallback(w, req, notice)
@@ -170,6 +196,7 @@ func (h *Handler) writeFallback(w http.ResponseWriter, req batchRequestBody, not
 		Genre:         req.Genre,
 		Subgenre:      req.Subgenre,
 		Era:           req.Era,
+		CustomPrompt:  req.CustomPrompt,
 		ExcludeTitles: req.ExcludeTitles,
 		CurrentYear:   time.Now().Year(),
 	})

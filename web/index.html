@@ -32,6 +32,10 @@
     </header>
 
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+    <div id="noticeBanner" class="notice-banner hidden" role="alert">
+      <span id="noticeText"></span>
+      <button type="button" id="closeNoticeBtn" class="btn btn-ghost btn-sm">✕</button>
+    </div>
 
     <main class="layout">
       <!-- Panel Pilihan Lagu -->
@@ -53,12 +57,12 @@
             <button type="button" id="clearPromptBtn" class="btn btn-ghost btn-sm" title="Hapus prompt">✕</button>
           </div>
           <div class="chips" id="presetChips">
-            <button type="button" class="chip" data-prompt="Lagu pop Indonesia 3 tahun terakhir">Pop Indo 3 Thn Terakhir</button>
-            <button type="button" class="chip" data-prompt="Lagu band galau Indonesia era 2000an">Galau Indo 2000an</button>
-            <button type="button" class="chip" data-prompt="Lagu Barat populer 3 tahun terakhir yang viral di TikTok">Barat Viral</button>
-            <button type="button" class="chip" data-prompt="Lagu K-Pop populer generasi 3 dan 4">K-Pop Gen 3 &amp; 4</button>
-            <button type="button" class="chip" data-prompt="Opening anime shounen legendaris dan populer">OST Anime</button>
-            <button type="button" class="chip" data-prompt="Lagu dangdut koplo Jawa populer">Dangdut Koplo</button>
+            <button type="button" class="chip" data-prompt="Lagu pop Indonesia 3 tahun terakhir" data-region="Indonesia" data-genre="Pop" data-era="3 Tahun Terakhir">Pop Indo 3 Thn Terakhir</button>
+            <button type="button" class="chip" data-prompt="Lagu band galau Indonesia era 2000an" data-region="Indonesia" data-genre="Rock" data-era="2000-an">Galau Indo 2000an</button>
+            <button type="button" class="chip" data-prompt="Lagu Barat populer 3 tahun terakhir yang viral di TikTok" data-region="Barat" data-genre="Pop" data-era="3 Tahun Terakhir">Barat Viral</button>
+            <button type="button" class="chip" data-prompt="Lagu K-Pop populer generasi 3 dan 4" data-region="K-Pop" data-genre="Pop" data-era="Semua Era">K-Pop Gen 3 &amp; 4</button>
+            <button type="button" class="chip" data-prompt="Opening anime shounen legendaris dan populer" data-region="J-Pop/Anime" data-genre="OST/Anime" data-era="Semua Era">OST Anime</button>
+            <button type="button" class="chip" data-prompt="Lagu dangdut koplo Jawa populer" data-region="Indonesia" data-genre="Dangdut/Koplo" data-era="Semua Era">Dangdut Koplo</button>
           </div>
         </div>
 
@@ -247,7 +251,10 @@
         <input type="password" id="aiApiKey" placeholder="sk-..." autocomplete="off" />
       </div>
 
+      <div id="aiTestResult" class="ai-test-result hidden"></div>
+
       <div class="modal-actions">
+        <button type="button" id="testAIBtn" class="btn btn-ghost">🔌 Tes Koneksi</button>
         <button type="button" id="clearSettingsBtn" class="btn btn-ghost">Reset</button>
         <button type="button" id="saveSettingsBtn" class="btn btn-primary">Simpan</button>
       </div>

@@ -45,6 +45,9 @@
   const openSettingsBtn = $("openSettingsBtn");
   const aiStatusDot = $("aiStatusDot");
   const toastEl = $("toast");
+  const noticeBanner = $("noticeBanner");
+  const noticeText = $("noticeText");
+  const closeNoticeBtn = $("closeNoticeBtn");
   const sourceBadge = $("sourceBadge");
   const customPrompt = $("customPrompt");
   const clearPromptBtn = $("clearPromptBtn");
@@ -92,6 +95,8 @@
   const aiBaseUrl = $("aiBaseUrl");
   const aiModel = $("aiModel");
   const aiApiKey = $("aiApiKey");
+  const aiTestResult = $("aiTestResult");
+  const testAIBtn = $("testAIBtn");
   const saveSettingsBtn = $("saveSettingsBtn");
   const clearSettingsBtn = $("clearSettingsBtn");
 
@@ -110,6 +115,15 @@
     toastEl.classList.remove("hidden");
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => toastEl.classList.add("hidden"), duration);
+  }
+
+  function showNotice(msg) {
+    if (!msg) {
+      noticeBanner.classList.add("hidden");
+      return;
+    }
+    noticeText.textContent = "⚠️ " + msg;
+    noticeBanner.classList.remove("hidden");
   }
 
   function updateSubgenres() {
@@ -218,7 +232,9 @@
         state.queue = Array.isArray(data.songs) ? data.songs : [];
         updateSourceBadge();
         if (data.notice) {
-          showToast(data.notice, 6000);
+          showNotice(data.notice);
+        } else {
+          showNotice("");
         }
       } catch (err) {
         showToast("Gagal memuat lagu dari server: " + err.message);
@@ -342,6 +358,7 @@
     aiBaseUrl.value = state.aiConfig.baseUrl || "";
     aiModel.value = state.aiConfig.model || "";
     aiApiKey.value = state.aiConfig.apiKey || "";
+    aiTestResult.classList.add("hidden");
     serverKeyNotice.classList.toggle("hidden", !state.hasServerKey);
     settingsModal.classList.remove("hidden");
   }
@@ -374,10 +391,18 @@
     customPrompt.focus();
   });
 
+  closeNoticeBtn.addEventListener("click", () => showNotice(""));
+
   presetChips.addEventListener("click", (e) => {
     const btn = e.target.closest(".chip");
     if (!btn) return;
     customPrompt.value = btn.dataset.prompt || "";
+    if (btn.dataset.region) regionSelect.value = btn.dataset.region;
+    if (btn.dataset.genre) {
+      genreSelect.value = btn.dataset.genre;
+      updateSubgenres();
+    }
+    if (btn.dataset.era) eraSelect.value = btn.dataset.era;
     state.queue = [];
     pickNextSong();
   });
@@ -421,6 +446,37 @@
     if (p) {
       aiBaseUrl.value = p.baseUrl;
       aiModel.value = p.model;
+    }
+  });
+
+  testAIBtn.addEventListener("click", async () => {
+    testAIBtn.disabled = true;
+    testAIBtn.textContent = "⏳ Menguji...";
+    aiTestResult.className = "ai-test-result hidden";
+    try {
+      const res = await fetch("/api/ai/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          baseUrl: aiBaseUrl.value.trim(),
+          model: aiModel.value.trim(),
+          apiKey: aiApiKey.value.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        aiTestResult.textContent = `✅ Koneksi berhasil! Model aktif: ${data.model}`;
+        aiTestResult.className = "ai-test-result ok";
+      } else {
+        aiTestResult.textContent = `❌ Gagal: ${data.error || "Unknown error"}`;
+        aiTestResult.className = "ai-test-result err";
+      }
+    } catch (err) {
+      aiTestResult.textContent = `❌ Error jaringan: ${err.message}`;
+      aiTestResult.className = "ai-test-result err";
+    } finally {
+      testAIBtn.disabled = false;
+      testAIBtn.textContent = "🔌 Tes Koneksi";
     }
   });
 

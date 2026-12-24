@@ -28,6 +28,7 @@ type Filter struct {
 	Genre         string
 	Subgenre      string
 	Era           string
+	CustomPrompt  string
 	ExcludeTitles []string
 	CurrentYear   int
 }
@@ -51,6 +52,8 @@ func All() []Song {
 // If strict filtering yields no songs, it progressively relaxes era/subgenre/genre/region
 // so the user always gets playable songs.
 func Pick(f Filter) []Song {
+	f = applyPromptHints(f)
+
 	excluded := make(map[string]struct{}, len(f.ExcludeTitles))
 	for _, t := range f.ExcludeTitles {
 		excluded[strings.ToLower(strings.TrimSpace(t))] = struct{}{}
@@ -108,6 +111,63 @@ func Pick(f Filter) []Song {
 func isAll(v string) bool {
 	v = strings.TrimSpace(strings.ToLower(v))
 	return v == "" || v == "semua" || v == "all" || v == "semua era"
+}
+
+// applyPromptHints infers region, genre, and era from CustomPrompt when dropdowns are left at "Semua".
+func applyPromptHints(f Filter) Filter {
+	p := strings.ToLower(strings.TrimSpace(f.CustomPrompt))
+	if p == "" {
+		return f
+	}
+	if isAll(f.Region) {
+		switch {
+		case strings.Contains(p, "indonesia") || strings.Contains(p, "indo") || strings.Contains(p, "jawa") || strings.Contains(p, "dangdut"):
+			f.Region = "Indonesia"
+		case strings.Contains(p, "k-pop") || strings.Contains(p, "kpop") || strings.Contains(p, "korea"):
+			f.Region = "K-Pop"
+		case strings.Contains(p, "anime") || strings.Contains(p, "j-pop") || strings.Contains(p, "jpop") || strings.Contains(p, "jepang"):
+			f.Region = "J-Pop/Anime"
+		case strings.Contains(p, "barat") || strings.Contains(p, "inggris") || strings.Contains(p, "western"):
+			f.Region = "Barat"
+		}
+	}
+	if isAll(f.Genre) {
+		switch {
+		case strings.Contains(p, "dangdut") || strings.Contains(p, "koplo"):
+			f.Genre = "Dangdut/Koplo"
+		case strings.Contains(p, "anime") || strings.Contains(p, "ost") || strings.Contains(p, "opening"):
+			f.Genre = "OST/Anime"
+		case strings.Contains(p, "rock") || strings.Contains(p, "band"):
+			f.Genre = "Rock"
+		case strings.Contains(p, "indie") || strings.Contains(p, "folk"):
+			f.Genre = "Indie/Folk"
+		case strings.Contains(p, "r&b") || strings.Contains(p, "hip-hop") || strings.Contains(p, "rap"):
+			f.Genre = "R&B/Hip-Hop"
+		case strings.Contains(p, "edm") || strings.Contains(p, "dj"):
+			f.Genre = "EDM"
+		case strings.Contains(p, "pop"):
+			f.Genre = "Pop"
+		case strings.Contains(p, "ballad") || strings.Contains(p, "galau"):
+			f.Genre = "Ballad/Galau"
+		}
+	}
+	if isAll(f.Era) {
+		switch {
+		case strings.Contains(p, "3 tahun terakhir") || strings.Contains(p, "terbaru"):
+			f.Era = "3 Tahun Terakhir"
+		case strings.Contains(p, "2020"):
+			f.Era = "2020-an"
+		case strings.Contains(p, "2010"):
+			f.Era = "2010-an"
+		case strings.Contains(p, "2000"):
+			f.Era = "2000-an"
+		case strings.Contains(p, "90"):
+			f.Era = "90-an"
+		case strings.Contains(p, "klasik") || strings.Contains(p, "lawas"):
+			f.Era = "Klasik (<1990)"
+		}
+	}
+	return f
 }
 
 func matchesEra(year int, era string, currentYear int) bool {

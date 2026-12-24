@@ -102,6 +102,71 @@ type chatResponse struct {
 	} `json:"error,omitempty"`
 }
 
+// ResolveChatEndpoint returns the chat/completions URL without duplicating the suffix.
+func ResolveChatEndpoint(baseURL string) string {
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if strings.HasSuffix(strings.ToLower(base), "/chat/completions") {
+		return base
+	}
+	return base + "/chat/completions"
+}
+
+// TestConnection performs a minimal chat completion request to verify credentials and model.
+func (c *Client) TestConnection(ctx context.Context, cfg Config) error {
+	if strings.TrimSpace(cfg.APIKey) == "" {
+		return errors.New("API key AI kosong")
+	}
+	if err := ValidateBaseURL(cfg.BaseURL); err != nil {
+		return err
+	}
+	model := strings.TrimSpace(cfg.Model)
+	if model == "" {
+		model = "deepseek-chat"
+	}
+
+	payload := chatRequest{
+		Model:       model,
+		Temperature: 0,
+		MaxTokens:   5,
+		Messages:    []chatMessage{{Role: "user", Content: "Reply OK"}},
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, ResolveChatEndpoint(cfg.BaseURL), bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Authorization", "Bearer "+strings.TrimSpace(cfg.APIKey))
+
+	resp, err := c.HTTPClient.Do(httpReq)
+	if err != nil {
+		return fmt.Errorf("gagal menghubungi AI API: %w", err)
+	}
+	defer resp.Body.Close()
+
+	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 128*1024))
+	if err != nil {
+		return err
+	}
+
+	var parsed chatResponse
+	_ = json.Unmarshal(respBytes, &parsed)
+	if resp.StatusCode >= 400 {
+		if parsed.Error != nil && parsed.Error.Message != "" {
+			return fmt.Errorf("HTTP %d: %s", resp.StatusCode, parsed.Error.Message)
+		}
+		return fmt.Errorf("HTTP %d dari AI API", resp.StatusCode)
+	}
+	if len(parsed.Choices) == 0 {
+		return errors.New("respons AI kosong (cek Base URL dan nama model)")
+	}
+	return nil
+}
+
 // GenerateBatch asks the LLM for a diverse list of songs matching req.
 func (c *Client) GenerateBatch(ctx context.Context, cfg Config, req BatchRequest) ([]Candidate, error) {
 	if strings.TrimSpace(cfg.APIKey) == "" {
@@ -119,7 +184,7 @@ func (c *Client) GenerateBatch(ctx context.Context, cfg Config, req BatchRequest
 		count = 14
 	}
 
-	endpoint := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/") + "/chat/completions"
+	endpoint := ResolveChatEndpoint(cfg.BaseURL)
 
 	payload := chatRequest{
 		Model:       model,

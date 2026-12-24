@@ -53,3 +53,16 @@ func TestParseCandidatesFencedAndDedup(t *testing.T) {
 		t.Fatalf("expected normalized lang 'id', got %q", got[1].Lang)
 	}
 }
+
+func TestResolveChatEndpoint(t *testing.T) {
+	cases := map[string]string{
+		"https://api.deepseek.com/v1":                  "https://api.deepseek.com/v1/chat/completions",
+		"https://api.deepseek.com/v1/":                 "https://api.deepseek.com/v1/chat/completions",
+		"https://api.deepseek.com/v1/chat/completions": "https://api.deepseek.com/v1/chat/completions",
+	}
+	for in, want := range cases {
+		if got := ResolveChatEndpoint(in); got != want {
+			t.Errorf("ResolveChatEndpoint(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
