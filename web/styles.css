@@ -377,8 +377,10 @@ select:focus {
   background: #111520;
   border: 1px solid var(--border);
   border-radius: 12px;
-  padding: 22px 18px;
-  min-height: 130px;
+  padding: 20px 18px;
+  min-height: 140px;
+  max-height: 360px;
+  overflow-y: auto;
   display: grid;
   place-items: center;
   text-align: center;
@@ -387,8 +389,8 @@ select:focus {
 
 .lyrics-text {
   margin: 0;
-  font-size: 1.22rem;
-  line-height: 1.75;
+  font-size: 1.08rem;
+  line-height: 1.65;
   white-space: pre-line;
   color: #f8fafc;
 }

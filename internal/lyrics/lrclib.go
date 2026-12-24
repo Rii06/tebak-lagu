@@ -208,9 +208,11 @@ func (c *Client) EnrichBatch(ctx context.Context, candidates []ai.Candidate, max
 	return songs
 }
 
-// ExtractExcerpt cleans raw or LRC-synced lyrics and returns a 4-line excerpt
-// starting around the chorus/middle section so it's recognizable when spoken by TTS.
+// ExtractExcerpt cleans raw or LRC-synced lyrics and returns up to 12 lines
+// starting around 25% into the song so it covers verse + chorus cleanly.
 func ExtractExcerpt(raw string) string {
+	const excerptLines = 12
+
 	raw = strings.ReplaceAll(raw, "\r\n", "\n")
 	rawLines := strings.Split(raw, "\n")
 
@@ -234,14 +236,14 @@ func ExtractExcerpt(raw string) string {
 	if len(lines) < 2 {
 		return ""
 	}
-	if len(lines) <= 4 {
+	if len(lines) <= excerptLines {
 		return strings.Join(lines, "\n")
 	}
 
-	// Pick a 4-line window near 30%-45% of the song (typically pre-chorus / chorus).
-	start := len(lines) * 35 / 100
-	if start+4 > len(lines) {
-		start = len(lines) - 4
+	// Pick a 12-line window starting around 25% of the song.
+	start := len(lines) * 25 / 100
+	if start+excerptLines > len(lines) {
+		start = len(lines) - excerptLines
 	}
-	return strings.Join(lines[start:start+4], "\n")
+	return strings.Join(lines[start:start+excerptLines], "\n")
 }
