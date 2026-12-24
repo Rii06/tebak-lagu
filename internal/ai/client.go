@@ -83,11 +83,20 @@ func ValidateBaseURL(raw string) error {
 	}
 }
 
+type thinkingConfig struct {
+	Type string `json:"type"`
+}
+
 type chatRequest struct {
-	Model       string        `json:"model"`
-	Temperature float64       `json:"temperature"`
-	MaxTokens   int           `json:"max_tokens"`
-	Messages    []chatMessage `json:"messages"`
+	Model       string          `json:"model"`
+	Temperature float64         `json:"temperature"`
+	MaxTokens   int             `json:"max_tokens"`
+	Thinking    *thinkingConfig `json:"thinking,omitempty"`
+	Messages    []chatMessage   `json:"messages"`
+}
+
+func isDeepSeek(baseURL string) bool {
+	return strings.Contains(strings.ToLower(baseURL), "deepseek")
 }
 
 type chatMessage struct {
@@ -133,6 +142,9 @@ func (c *Client) TestConnection(ctx context.Context, cfg Config) error {
 		Temperature: 0,
 		MaxTokens:   5,
 		Messages:    []chatMessage{{Role: "user", Content: "Reply OK"}},
+	}
+	if isDeepSeek(cfg.BaseURL) {
+		payload.Thinking = &thinkingConfig{Type: "disabled"}
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -185,7 +197,7 @@ func (c *Client) GenerateBatch(ctx context.Context, cfg Config, req BatchRequest
 	}
 	count := req.Count
 	if count <= 0 || count > 20 {
-		count = 10
+		count = 12
 	}
 
 	endpoint := ResolveChatEndpoint(cfg.BaseURL)
@@ -193,7 +205,7 @@ func (c *Client) GenerateBatch(ctx context.Context, cfg Config, req BatchRequest
 	payload := chatRequest{
 		Model:       model,
 		Temperature: 0.95,
-		MaxTokens:   3500,
+		MaxTokens:   2000,
 		Messages: []chatMessage{
 			{
 				Role: "system",
@@ -208,28 +220,21 @@ func (c *Client) GenerateBatch(ctx context.Context, cfg Config, req BatchRequest
 			},
 		},
 	}
+	if isDeepSeek(cfg.BaseURL) {
+		payload.Thinking = &thinkingConfig{Type: "disabled"}
+	}
 
-	body, err := json.Marshal(payload)
+	resp, respBytes, err := c.doChatRequest(ctx, endpoint, cfg.APIKey, payload)
 	if err != nil {
 		return nil, err
 	}
-
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Authorization", "Bearer "+strings.TrimSpace(cfg.APIKey))
-
-	resp, err := c.HTTPClient.Do(httpReq)
-	if err != nil {
-		return nil, fmt.Errorf("gagal menghubungi AI API: %w", err)
-	}
-	defer resp.Body.Close()
-
-	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
-	if err != nil {
-		return nil, err
+	// If a custom DeepSeek-compatible proxy rejects the thinking field with HTTP 400, retry once without it.
+	if resp.StatusCode == http.StatusBadRequest && payload.Thinking != nil {
+		payload.Thinking = nil
+		resp, respBytes, err = c.doChatRequest(ctx, endpoint, cfg.APIKey, payload)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	var parsed chatResponse
@@ -261,6 +266,31 @@ func (c *Client) GenerateBatch(ctx context.Context, cfg Config, req BatchRequest
 		return nil, err
 	}
 	return candidates, nil
+}
+
+func (c *Client) doChatRequest(ctx context.Context, endpoint, apiKey string, payload chatRequest) (*http.Response, []byte, error) {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, nil, err
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil, nil, err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Authorization", "Bearer "+strings.TrimSpace(apiKey))
+
+	resp, err := c.HTTPClient.Do(httpReq)
+	if err != nil {
+		return nil, nil, fmt.Errorf("gagal menghubungi AI API: %w", err)
+	}
+	defer resp.Body.Close()
+
+	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
+	if err != nil {
+		return nil, nil, err
+	}
+	return resp, respBytes, nil
 }
 
 func buildUserPrompt(req BatchRequest, count int) string {
