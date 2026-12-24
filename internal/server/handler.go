@@ -138,7 +138,7 @@ func (h *Handler) handleBatch(w http.ResponseWriter, r *http.Request) {
 			Difficulty:    req.Difficulty,
 			CustomPrompt:  req.CustomPrompt,
 			ExcludeTitles: req.ExcludeTitles,
-			Count:         14,
+			Count:         10,
 		})
 		if err == nil && len(candidates) > 0 {
 			songs := h.lrc.EnrichBatch(r.Context(), candidates, 5)

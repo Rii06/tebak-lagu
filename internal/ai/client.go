@@ -52,10 +52,10 @@ type Client struct {
 	HTTPClient *http.Client
 }
 
-// NewClient creates an AI client with a 25s timeout.
+// NewClient creates an AI client with a 60s timeout.
 func NewClient() *Client {
 	return &Client{
-		HTTPClient: &http.Client{Timeout: 25 * time.Second},
+		HTTPClient: &http.Client{Timeout: 60 * time.Second},
 	}
 }
 
@@ -185,7 +185,7 @@ func (c *Client) GenerateBatch(ctx context.Context, cfg Config, req BatchRequest
 	}
 	count := req.Count
 	if count <= 0 || count > 20 {
-		count = 14
+		count = 10
 	}
 
 	endpoint := ResolveChatEndpoint(cfg.BaseURL)
@@ -198,7 +198,7 @@ func (c *Client) GenerateBatch(ctx context.Context, cfg Config, req BatchRequest
 			{
 				Role: "system",
 				Content: "Kamu adalah kurator musik profesional untuk game Tebak Lagu. " +
-					"Tugasmu HANYA mengembalikan JSON array valid tanpa teks tambahan, tanpa komentar. " +
+					"Langsung jawab dengan JSON array valid tanpa teks tambahan, tanpa komentar, tanpa penjelasan panjang. " +
 					"Setiap elemen objek wajib memiliki field: title, artist, year (integer), region, genre, subgenre, lang (kode ISO 2 huruf: id, en, ko, atau ja). " +
 					"Semua lagu harus nyata, memiliki lirik vokal (bukan instrumental), dan setiap lagu wajib dari artis yang BERBEDA.",
 			},
