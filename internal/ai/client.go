@@ -198,7 +198,7 @@ func (c *Client) GenerateBatch(ctx context.Context, cfg Config, req BatchRequest
 	}
 	count := req.Count
 	if count <= 0 || count > 30 {
-		count = 20
+		count = 15
 	}
 
 	endpoint := ResolveChatEndpoint(cfg.BaseURL)
@@ -206,7 +206,7 @@ func (c *Client) GenerateBatch(ctx context.Context, cfg Config, req BatchRequest
 	payload := chatRequest{
 		Model:       model,
 		Temperature: 0.95,
-		MaxTokens:   3500,
+		MaxTokens:   8192,
 		Messages: []chatMessage{
 			{
 				Role: "system",
