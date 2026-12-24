@@ -169,7 +169,7 @@
 
   function updateQueueInfo() {
     if (state.queue.length > 0) {
-      queueInfo.textContent = `Antrean siap: ${state.queue.length} lagu`;
+      queueInfo.textContent = `Batch ini: ${state.queue.length} lagu tersisa • otomatis isi ulang saat habis`;
     } else {
       queueInfo.textContent = "";
     }

@@ -196,8 +196,8 @@ func (c *Client) GenerateBatch(ctx context.Context, cfg Config, req BatchRequest
 		model = "deepseek-chat"
 	}
 	count := req.Count
-	if count <= 0 || count > 20 {
-		count = 12
+	if count <= 0 || count > 30 {
+		count = 20
 	}
 
 	endpoint := ResolveChatEndpoint(cfg.BaseURL)
@@ -205,7 +205,7 @@ func (c *Client) GenerateBatch(ctx context.Context, cfg Config, req BatchRequest
 	payload := chatRequest{
 		Model:       model,
 		Temperature: 0.95,
-		MaxTokens:   2000,
+		MaxTokens:   2800,
 		Messages: []chatMessage{
 			{
 				Role: "system",

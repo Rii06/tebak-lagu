@@ -61,18 +61,44 @@ func (c *Client) FetchExcerpt(ctx context.Context, title, artist string) (string
 		}
 	}
 
-	// 2. Fallback fuzzy lookup via /api/search
+	// 2. Fallback fuzzy lookup via /api/search?q=artist+title
 	searchURL := base + "/api/search?q=" + url.QueryEscape(artist+" "+title)
-	tracks, err := c.fetchSearch(ctx, searchURL)
+	if tracks, err := c.fetchSearch(ctx, searchURL); err == nil {
+		for _, tr := range tracks {
+			if ex := pickFromTrack(tr); ex != "" {
+				return ex, nil
+			}
+		}
+	}
+
+	// 3. Fallback title-only lookup (helps collaborations/aliases like "Band A & Band B")
+	// Requires matching at least the primary artist token so we don't grab an unrelated cover/song.
+	titleURL := base + "/api/search?q=" + url.QueryEscape(title)
+	tracks, err := c.fetchSearch(ctx, titleURL)
 	if err != nil {
 		return "", err
 	}
+	artistToken := primaryArtistToken(artist)
 	for _, tr := range tracks {
+		if artistToken != "" && !strings.Contains(strings.ToLower(tr.ArtistName), artistToken) {
+			continue
+		}
 		if ex := pickFromTrack(tr); ex != "" {
 			return ex, nil
 		}
 	}
 	return "", errors.New("lirik tidak ditemukan di LRCLIB")
+}
+
+func primaryArtistToken(artist string) string {
+	fields := strings.Fields(strings.ToLower(artist))
+	for _, f := range fields {
+		f = strings.Trim(f, ",.&()[]")
+		if len(f) >= 2 && f != "the" && f != "feat" && f != "ft" {
+			return f
+		}
+	}
+	return ""
 }
 
 func (c *Client) fetchSingle(ctx context.Context, endpoint string) (lrclibTrack, error) {
@@ -135,7 +161,7 @@ func (c *Client) EnrichBatch(ctx context.Context, candidates []ai.Candidate, max
 		return nil
 	}
 	if maxWorkers <= 0 {
-		maxWorkers = 5
+		maxWorkers = 8
 	}
 
 	sem := make(chan struct{}, maxWorkers)
