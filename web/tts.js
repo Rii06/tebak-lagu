@@ -2,6 +2,9 @@
 window.RobotTTS = (() => {
   const synth = "speechSynthesis" in window ? window.speechSynthesis : null;
   let voices = [];
+  let status = "idle"; // "idle" | "playing" | "paused"
+  let activeVoiceLabel = "";
+  let callbacks = {};
 
   function loadVoices() {
     if (!synth) return;
@@ -31,8 +34,6 @@ window.RobotTTS = (() => {
   function pickVoice(targetLang) {
     if (!voices.length) loadVoices();
     const prefix = targetLang.toLowerCase().slice(0, 2);
-
-    // Prefer Google / Microsoft flat TTS voices when available
     const matching = voices.filter((v) =>
       (v.lang || "").toLowerCase().startsWith(prefix)
     );
@@ -49,20 +50,42 @@ window.RobotTTS = (() => {
     return Boolean(synth);
   }
 
+  function getState() {
+    return status;
+  }
+
   function stop() {
+    status = "idle";
+    activeVoiceLabel = "";
     if (synth) synth.cancel();
   }
 
-  function speak({ text, lang, forceIndo, rate = 1.0, pitch = 1.0, onStart, onEnd, onError }) {
+  function pause() {
+    if (!synth || status !== "playing") return;
+    synth.pause();
+    status = "paused";
+    if (callbacks.onPause) callbacks.onPause(activeVoiceLabel);
+  }
+
+  function resume() {
+    if (!synth || status !== "paused") return;
+    synth.resume();
+    status = "playing";
+    if (callbacks.onResume) callbacks.onResume(activeVoiceLabel);
+  }
+
+  function speak({ text, lang, forceIndo, rate = 1.0, pitch = 1.0, onStart, onPause, onResume, onEnd, onError }) {
     if (!synth) {
       if (onError) onError("Browser ini tidak mendukung Web Speech API.");
       return;
     }
 
     synth.cancel();
+    callbacks = { onStart, onPause, onResume, onEnd, onError };
 
     const targetLang = forceIndo ? "id-ID" : langToBCP47(lang);
     const voice = pickVoice(targetLang);
+    activeVoiceLabel = voice ? `${voice.name} (${voice.lang})` : targetLang;
 
     // Join lines with commas so the robot reads smoothly with tiny flat pauses
     const spokenText = (text || "").replace(/\n+/g, ", ");
@@ -73,23 +96,25 @@ window.RobotTTS = (() => {
     utter.pitch = Number(pitch) || 1.0;
 
     utter.onstart = () => {
-      if (onStart) {
-        onStart(voice ? `${voice.name} (${voice.lang})` : targetLang);
-      }
+      status = "playing";
+      if (callbacks.onStart) callbacks.onStart(activeVoiceLabel);
     };
     utter.onend = () => {
-      if (onEnd) onEnd();
+      status = "idle";
+      if (callbacks.onEnd) callbacks.onEnd();
     };
     utter.onerror = (ev) => {
+      status = "idle";
       if (ev.error === "canceled" || ev.error === "interrupted") {
-        if (onEnd) onEnd();
+        if (callbacks.onEnd) callbacks.onEnd();
         return;
       }
-      if (onError) onError(`Gagal memutar suara (${ev.error || "unknown"})`);
+      if (callbacks.onError) callbacks.onError(`Gagal memutar suara (${ev.error || "unknown"})`);
     };
 
+    status = "playing";
     synth.speak(utter);
   }
 
-  return { isSupported, speak, stop };
+  return { isSupported, getState, speak, pause, resume, stop };
 })();

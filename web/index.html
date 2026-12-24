@@ -124,8 +124,8 @@
         </div>
 
         <div class="cta-row">
-          <button type="button" id="nextSongBtn" class="btn btn-primary btn-lg">
-            🎲 Acak Lagu
+          <button type="button" id="searchSongsBtn" class="btn btn-primary btn-lg">
+            🔍 Acak / Cari Lagu
           </button>
           <span id="queueInfo" class="queue-info"></span>
         </div>
@@ -158,8 +158,11 @@
           <!-- Kontrol Suara Robot -->
           <div class="tts-panel">
             <div class="tts-buttons">
-              <button type="button" id="playBtn" class="btn btn-accent">
+              <button type="button" id="playPauseBtn" class="btn btn-accent">
                 ▶ Putar Suara Robot
+              </button>
+              <button type="button" id="restartBtn" class="btn btn-ghost">
+                🔁 Ulangi
               </button>
               <button type="button" id="stopBtn" class="btn btn-ghost" disabled>
                 ⏹ Berhenti
@@ -204,6 +207,12 @@
                 <div class="answer-sub" id="answerSub">-</div>
               </div>
             </div>
+          </div>
+
+          <div class="stage-next-row">
+            <button type="button" id="nextSongBtn" class="btn btn-primary btn-lg">
+              ⏭ Lagu Berikutnya
+            </button>
           </div>
         </div>
       </section>

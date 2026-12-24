@@ -57,6 +57,7 @@
   const subgenreSelect = $("subgenreSelect");
   const eraSelect = $("eraSelect");
   const difficultySelect = $("difficultySelect");
+  const searchSongsBtn = $("searchSongsBtn");
   const nextSongBtn = $("nextSongBtn");
   const queueInfo = $("queueInfo");
 
@@ -67,7 +68,8 @@
   const lyricsText = $("lyricsText");
   const lyricsHiddenOverlay = $("lyricsHiddenOverlay");
 
-  const playBtn = $("playBtn");
+  const playPauseBtn = $("playPauseBtn");
+  const restartBtn = $("restartBtn");
   const stopBtn = $("stopBtn");
   const forceIndoAccent = $("forceIndoAccent");
   const rateSlider = $("rateSlider");
@@ -210,22 +212,28 @@
     return res.json();
   }
 
-  async function pickNextSong() {
+  function setLoadingButtons(loading) {
+    searchSongsBtn.disabled = loading;
+    nextSongBtn.disabled = loading;
+    searchSongsBtn.textContent = loading ? "⏳ Mencari lagu..." : "🔍 Acak / Cari Lagu";
+    nextSongBtn.textContent = loading ? "⏳ Memuat..." : "⏭ Lagu Berikutnya";
+  }
+
+  async function loadAndShowSong(forceFreshBatch) {
     if (state.loading) return;
     window.RobotTTS.stop();
-    setTTSPlaying(false);
+    setTTSState("idle", "");
 
     const payload = currentFilterPayload();
     const key = filterKeyOf(payload);
-    if (key !== state.lastFilterKey) {
+    if (forceFreshBatch || key !== state.lastFilterKey) {
       state.queue = [];
       state.lastFilterKey = key;
     }
 
     if (state.queue.length === 0) {
       state.loading = true;
-      nextSongBtn.disabled = true;
-      nextSongBtn.textContent = "⏳ Mengambil lagu & lirik...";
+      setLoadingButtons(true);
       try {
         const data = await fetchBatch(payload);
         state.source = data.source || "fallback";
@@ -237,20 +245,16 @@
           showNotice("");
         }
       } catch (err) {
-        showToast("Gagal memuat lagu dari server: " + err.message);
-        state.loading = false;
-        nextSongBtn.disabled = false;
-        nextSongBtn.textContent = state.currentSong ? "⏭ Lagu Berikutnya" : "🎲 Acak Lagu";
+        showNotice("Gagal memuat lagu dari server: " + err.message);
         return;
       } finally {
         state.loading = false;
-        nextSongBtn.disabled = false;
+        setLoadingButtons(false);
       }
     }
 
     if (state.queue.length === 0) {
-      showToast("Tidak ada lagu ditemukan untuk filter ini.");
-      nextSongBtn.textContent = "🎲 Acak Lagu";
+      showNotice("Tidak ada lagu ditemukan untuk filter ini.");
       return;
     }
 
@@ -263,10 +267,8 @@
 
     state.answerRevealed = false;
     state.answerBlurred = false;
-    nextSongBtn.textContent = "⏭ Lagu Berikutnya";
     renderSong();
     updateQueueInfo();
-    speakCurrentSong();
   }
 
   function renderSong() {
@@ -329,9 +331,17 @@
     }
   }
 
-  function setTTSPlaying(playing, label = "") {
-    playBtn.textContent = playing ? "🔁 Ulangi Suara" : "▶ Putar Suara Robot";
-    stopBtn.disabled = !playing;
+  function setTTSState(ttsState, label = "") {
+    if (ttsState === "playing") {
+      playPauseBtn.textContent = "⏸ Jeda";
+      stopBtn.disabled = false;
+    } else if (ttsState === "paused") {
+      playPauseBtn.textContent = "▶ Lanjut";
+      stopBtn.disabled = false;
+    } else {
+      playPauseBtn.textContent = "▶ Putar Suara Robot";
+      stopBtn.disabled = true;
+    }
     ttsStatus.textContent = label;
   }
 
@@ -347,9 +357,11 @@
       forceIndo: forceIndoAccent.checked,
       rate: rateSlider.value,
       pitch: pitchSlider.value,
-      onStart: (voiceInfo) => setTTSPlaying(true, `🔊 Membacakan dengan: ${voiceInfo}`),
-      onEnd: () => setTTSPlaying(false, ""),
-      onError: (err) => setTTSPlaying(false, `⚠️ ${err}`),
+      onStart: (voiceInfo) => setTTSState("playing", `🔊 Membacakan dengan: ${voiceInfo}`),
+      onPause: (voiceInfo) => setTTSState("paused", `⏸ Dijeda (${voiceInfo})`),
+      onResume: (voiceInfo) => setTTSState("playing", `🔊 Melanjutkan: ${voiceInfo}`),
+      onEnd: () => setTTSState("idle", ""),
+      onError: (err) => setTTSState("idle", `⚠️ ${err}`),
     });
   }
 
@@ -403,21 +415,33 @@
       updateSubgenres();
     }
     if (btn.dataset.era) eraSelect.value = btn.dataset.era;
-    state.queue = [];
-    pickNextSong();
+    loadAndShowSong(true);
   });
 
-  nextSongBtn.addEventListener("click", pickNextSong);
+  searchSongsBtn.addEventListener("click", () => loadAndShowSong(true));
+  nextSongBtn.addEventListener("click", () => loadAndShowSong(false));
 
   toggleLyricsBtn.addEventListener("click", () => {
     state.lyricsVisible = !state.lyricsVisible;
     renderLyricsVisibility();
   });
 
-  playBtn.addEventListener("click", speakCurrentSong);
+  playPauseBtn.addEventListener("click", () => {
+    const s = window.RobotTTS.getState();
+    if (s === "playing") {
+      window.RobotTTS.pause();
+    } else if (s === "paused") {
+      window.RobotTTS.resume();
+    } else {
+      speakCurrentSong();
+    }
+  });
+
+  restartBtn.addEventListener("click", speakCurrentSong);
+
   stopBtn.addEventListener("click", () => {
     window.RobotTTS.stop();
-    setTTSPlaying(false, "");
+    setTTSState("idle", "");
   });
 
   rateSlider.addEventListener("input", () => {

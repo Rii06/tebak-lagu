@@ -7,11 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
+
+var thinkBlockRe = regexp.MustCompile(`(?s)<think>.*?</think>`)
 
 // Config holds OpenAI-compatible provider credentials and endpoint.
 type Config struct {
@@ -189,7 +193,7 @@ func (c *Client) GenerateBatch(ctx context.Context, cfg Config, req BatchRequest
 	payload := chatRequest{
 		Model:       model,
 		Temperature: 0.95,
-		MaxTokens:   1200,
+		MaxTokens:   3500,
 		Messages: []chatMessage{
 			{
 				Role: "system",
@@ -246,7 +250,17 @@ func (c *Client) GenerateBatch(ctx context.Context, cfg Config, req BatchRequest
 		return nil, errors.New("AI tidak mengembalikan pilihan lagu")
 	}
 
-	return ParseCandidates(parsed.Choices[0].Message.Content, req.ExcludeTitles)
+	rawContent := parsed.Choices[0].Message.Content
+	candidates, err := ParseCandidates(rawContent, req.ExcludeTitles)
+	if err != nil {
+		preview := strings.ReplaceAll(strings.TrimSpace(rawContent), "\n", " ")
+		if len(preview) > 240 {
+			preview = preview[:240] + "..."
+		}
+		log.Printf("ai parse failed (model=%s, len=%d): %v | preview=%q", model, len(rawContent), err, preview)
+		return nil, err
+	}
+	return candidates, nil
 }
 
 func buildUserPrompt(req BatchRequest, count int) string {
@@ -287,24 +301,50 @@ func buildUserPrompt(req BatchRequest, count int) string {
 }
 
 // ParseCandidates extracts a JSON array of songs from raw LLM output,
-// removes excluded titles, and deduplicates by title and artist.
+// strips <think> blocks, supports {"songs":[...]} wrappers, removes excluded titles,
+// and deduplicates by title and artist.
 func ParseCandidates(content string, excludeTitles []string) ([]Candidate, error) {
-	cleaned := strings.TrimSpace(content)
+	cleaned := thinkBlockRe.ReplaceAllString(content, "")
+	cleaned = strings.TrimSpace(cleaned)
 	cleaned = strings.TrimPrefix(cleaned, "```json")
+	cleaned = strings.TrimPrefix(cleaned, "```JSON")
 	cleaned = strings.TrimPrefix(cleaned, "```")
 	cleaned = strings.TrimSuffix(cleaned, "```")
 	cleaned = strings.TrimSpace(cleaned)
 
-	start := strings.Index(cleaned, "[")
-	end := strings.LastIndex(cleaned, "]")
-	if start == -1 || end == -1 || end <= start {
-		return nil, errors.New("JSON array tidak ditemukan pada respons AI")
+	if cleaned == "" {
+		return nil, errors.New("respons teks AI kosong (mungkin token habis di reasoning)")
 	}
-	jsonSlice := cleaned[start : end+1]
 
 	var raw []Candidate
-	if err := json.Unmarshal([]byte(jsonSlice), &raw); err != nil {
-		return nil, fmt.Errorf("gagal parse JSON lagu dari AI: %w", err)
+	startArr := strings.Index(cleaned, "[")
+	endArr := strings.LastIndex(cleaned, "]")
+	if startArr != -1 && endArr > startArr {
+		if err := json.Unmarshal([]byte(cleaned[startArr:endArr+1]), &raw); err != nil {
+			return nil, fmt.Errorf("gagal parse JSON lagu dari AI: %w", err)
+		}
+	} else {
+		// Fallback: check if model wrapped the array inside an object like {"songs":[...]}
+		startObj := strings.Index(cleaned, "{")
+		endObj := strings.LastIndex(cleaned, "}")
+		if startObj == -1 || endObj <= startObj {
+			return nil, errors.New("JSON array tidak ditemukan pada respons AI")
+		}
+		var wrapper struct {
+			Songs []Candidate `json:"songs"`
+			Data  []Candidate `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(cleaned[startObj:endObj+1]), &wrapper); err != nil {
+			return nil, fmt.Errorf("gagal parse JSON objek dari AI: %w", err)
+		}
+		if len(wrapper.Songs) > 0 {
+			raw = wrapper.Songs
+		} else {
+			raw = wrapper.Data
+		}
+		if len(raw) == 0 {
+			return nil, errors.New("JSON array tidak ditemukan pada respons AI")
+		}
 	}
 
 	excluded := make(map[string]struct{}, len(excludeTitles))

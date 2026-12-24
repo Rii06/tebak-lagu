@@ -501,6 +501,16 @@ select:focus {
   margin-top: 4px;
 }
 
+.stage-next-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+.stage-next-row .btn {
+  min-width: 190px;
+}
+
 /* Toast & persistent notice */
 .toast {
   background: #1e293b;

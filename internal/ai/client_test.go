@@ -66,3 +66,15 @@ func TestResolveChatEndpoint(t *testing.T) {
 		}
 	}
 }
+
+func TestParseCandidatesWithThinkAndObjectWrapper(t *testing.T) {
+	raw := "<think>Saya akan memilih lagu pop Indonesia terbaru [draft]</think>\n" +
+		`{"songs":[{"title":"Gala Bunga Matahari","artist":"Sal Priadi","year":2024,"region":"Indonesia","genre":"Pop","subgenre":"Indie Pop","lang":"id"}]}`
+	got, err := ParseCandidates(raw, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(got) != 1 || got[0].Title != "Gala Bunga Matahari" {
+		t.Fatalf("unexpected candidates: %+v", got)
+	}
+}
