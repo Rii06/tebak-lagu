@@ -4,9 +4,9 @@
     Pop: ["Semua", "Pop Galau", "Pop Ballad", "Pop Viral", "Pop 2000an", "Synth Pop", "K-Pop Gen 3", "K-Pop Gen 4", "J-Pop Modern"],
     Rock: ["Semua", "Pop Rock", "Rock Alternatif", "Classic Rock", "Rock 90an", "Grunge / 90an", "Punk / Emo"],
     "Indie/Folk": ["Semua", "Indie Pop", "Folk Pop", "Bedroom Pop", "Akustik"],
-    "R&B/Hip-Hop": ["Semua", "Contemporary R&B", "Hip-Hop 2000an", "Trap / Rap Modern", "Soul"],
+    "R&B/Hip-Hop": ["Semua", "Hipdut", "Contemporary R&B", "Hip-Hop Indonesia", "Hip-Hop 2000an", "Trap / Rap Modern", "Soul"],
     "Ballad/Galau": ["Semua", "Pop Ballad", "Galau Indonesia", "Power Ballad"],
-    "Dangdut/Koplo": ["Semua", "Dangdut Koplo", "Dangdut Klasik", "Dangdut Modern"],
+    "Dangdut/Koplo": ["Semua", "Hipdut", "Dangdut Koplo", "Dangdut Klasik", "Dangdut Modern"],
     EDM: ["Semua", "Progressive House", "Future Bass", "Electro Pop"],
     "OST/Anime": ["Semua", "Anime Opening", "Anime Ending", "Film Soundtrack"],
   };
@@ -57,6 +57,8 @@
   const subgenreSelect = $("subgenreSelect");
   const eraSelect = $("eraSelect");
   const difficultySelect = $("difficultySelect");
+  const maxPerArtistSelect = $("maxPerArtistSelect");
+  const avoidNonOriginalCheck = $("avoidNonOriginalCheck");
   const searchSongsBtn = $("searchSongsBtn");
   const nextSongBtn = $("nextSongBtn");
   const queueInfo = $("queueInfo");
@@ -152,6 +154,8 @@
       era: eraSelect.value,
       difficulty: difficultySelect.value,
       customPrompt: customPrompt.value.trim(),
+      maxPerArtist: Number(maxPerArtistSelect.value),
+      avoidNonOriginal: avoidNonOriginalCheck.checked,
     };
   }
 
@@ -177,7 +181,13 @@
 
   function updateSourceBadge() {
     sourceBadge.className = "badge";
-    if (state.source === "ai") {
+    if (state.source === "deezer+ai") {
+      sourceBadge.textContent = "Deezer + AI + LRCLIB";
+      sourceBadge.classList.add("ai");
+    } else if (state.source === "deezer") {
+      sourceBadge.textContent = "Deezer + LRCLIB";
+      sourceBadge.classList.add("deezer");
+    } else if (state.source === "ai") {
       sourceBadge.textContent = "AI + LRCLIB";
       sourceBadge.classList.add("ai");
     } else if (state.source === "fallback") {
@@ -392,7 +402,7 @@
     updateSubgenres();
     invalidateQueueIfFilterChanged();
   });
-  [regionSelect, subgenreSelect, eraSelect, difficultySelect].forEach((el) =>
+  [regionSelect, subgenreSelect, eraSelect, difficultySelect, maxPerArtistSelect, avoidNonOriginalCheck].forEach((el) =>
     el.addEventListener("change", invalidateQueueIfFilterChanged)
   );
   customPrompt.addEventListener("input", invalidateQueueIfFilterChanged);

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"tebak-lagu/internal/ai"
+	"tebak-lagu/internal/deezer"
 	"tebak-lagu/internal/fallback"
 	"tebak-lagu/internal/lyrics"
 )
@@ -25,6 +26,7 @@ type ServerConfig struct {
 type Handler struct {
 	cfg      ServerConfig
 	aiClient *ai.Client
+	deezer   *deezer.Client
 	lrc      *lyrics.Client
 	mux      *http.ServeMux
 }
@@ -47,6 +49,7 @@ func NewHandler(cfg ServerConfig, webFS fs.FS, aiClient *ai.Client, lrcClient *l
 	h := &Handler{
 		cfg:      cfg,
 		aiClient: aiClient,
+		deezer:   deezer.NewClient(),
 		lrc:      lrcClient,
 		mux:      http.NewServeMux(),
 	}
@@ -64,6 +67,13 @@ func NewHandler(cfg ServerConfig, webFS fs.FS, aiClient *ai.Client, lrcClient *l
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.mux.ServeHTTP(w, r)
+}
+
+// SetDeezerClient overrides the default Deezer client (useful for testing).
+func (h *Handler) SetDeezerClient(c *deezer.Client) {
+	if c != nil {
+		h.deezer = c
+	}
 }
 
 func (h *Handler) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -101,14 +111,16 @@ func (h *Handler) handleAITest(w http.ResponseWriter, r *http.Request) {
 }
 
 type batchRequestBody struct {
-	Region        string     `json:"region"`
-	Genre         string     `json:"genre"`
-	Subgenre      string     `json:"subgenre"`
-	Era           string     `json:"era"`
-	Difficulty    string     `json:"difficulty"`
-	CustomPrompt  string     `json:"customPrompt"`
-	ExcludeTitles []string   `json:"excludeTitles"`
-	AIConfig      *ai.Config `json:"aiConfig,omitempty"`
+	Region           string     `json:"region"`
+	Genre            string     `json:"genre"`
+	Subgenre         string     `json:"subgenre"`
+	Era              string     `json:"era"`
+	Difficulty       string     `json:"difficulty"`
+	CustomPrompt     string     `json:"customPrompt"`
+	ExcludeTitles    []string   `json:"excludeTitles"`
+	MaxPerArtist     *int       `json:"maxPerArtist,omitempty"`
+	AvoidNonOriginal *bool      `json:"avoidNonOriginal,omitempty"`
+	AIConfig         *ai.Config `json:"aiConfig,omitempty"`
 }
 
 type batchResponseBody struct {
@@ -127,22 +139,89 @@ func (h *Handler) handleBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	aiCfg := h.resolveAIConfig(req.AIConfig)
+	maxPerArtist := 1
+	if req.MaxPerArtist != nil {
+		maxPerArtist = *req.MaxPerArtist
+		if maxPerArtist < 0 {
+			maxPerArtist = 0
+		}
+	}
+	avoidNonOriginal := true
+	if req.AvoidNonOriginal != nil {
+		avoidNonOriginal = *req.AvoidNonOriginal
+	}
 
-	if strings.TrimSpace(aiCfg.APIKey) != "" {
-		candidates, err := h.aiClient.GenerateBatch(r.Context(), aiCfg, ai.BatchRequest{
-			Region:        req.Region,
-			Genre:         req.Genre,
-			Subgenre:      req.Subgenre,
-			Era:           req.Era,
-			Difficulty:    req.Difficulty,
-			CustomPrompt:  req.CustomPrompt,
-			ExcludeTitles: req.ExcludeTitles,
-			Count:         15,
-		})
+	aiCfg := h.resolveAIConfig(req.AIConfig)
+	hasAI := strings.TrimSpace(aiCfg.APIKey) != ""
+	aiReq := ai.BatchRequest{
+		Region:        req.Region,
+		Genre:         req.Genre,
+		Subgenre:      req.Subgenre,
+		Era:           req.Era,
+		Difficulty:    req.Difficulty,
+		CustomPrompt:  req.CustomPrompt,
+		ExcludeTitles: req.ExcludeTitles,
+		MaxPerArtist:  maxPerArtist,
+		Count:         15,
+	}
+
+	// 1. Automatic Deezer Playlist pipeline (with optional AI query planning + curation)
+	usedAI := false
+	var queries []string
+	if hasAI {
+		if planned, err := h.aiClient.PlanDeezerQueries(r.Context(), aiCfg, aiReq); err == nil && len(planned) > 0 {
+			queries = planned
+			usedAI = true
+		} else if err != nil {
+			log.Printf("ai query planner failed, using built-in query builder: %v", err)
+		}
+	}
+	if len(queries) == 0 {
+		queries = deezer.BuildQueries(req.Region, req.Genre, req.Subgenre, req.Era, req.CustomPrompt)
+	}
+
+	if tracks, err := h.deezer.FetchCandidates(r.Context(), queries, deezer.FetchOptions{
+		ExcludeTitles:    req.ExcludeTitles,
+		AvoidNonOriginal: avoidNonOriginal,
+	}); err == nil && len(tracks) > 0 {
+		candidates := tracksToCandidates(tracks, req)
+
+		if hasAI && len(candidates) > 20 {
+			if curated, cerr := h.aiClient.CurateCandidates(r.Context(), aiCfg, aiReq, candidates, 15); cerr == nil && len(curated) > 0 {
+				candidates = curated
+				usedAI = true
+			} else if cerr != nil {
+				log.Printf("ai curation failed, falling back to shuffled deezer pool: %v", cerr)
+				candidates = trimCandidates(candidates, maxPerArtist, 15)
+			}
+		} else {
+			candidates = trimCandidates(candidates, maxPerArtist, 15)
+		}
+
+		songs := h.lrc.EnrichBatch(r.Context(), candidates, 8)
+		log.Printf("deezer batch stats: queries=%v raw=%d selected=%d lrclib_matched=%d used_ai=%v",
+			queries, len(tracks), len(candidates), len(songs), usedAI)
+		if len(songs) > 0 {
+			source := "deezer"
+			if usedAI {
+				source = "deezer+ai"
+			}
+			writeJSON(w, http.StatusOK, batchResponseBody{
+				Source: source,
+				Songs:  songs,
+			})
+			return
+		}
+	} else if err != nil {
+		log.Printf("deezer fetch failed (queries=%v): %v", queries, err)
+	}
+
+	// 2. Fallback to direct AI generation when Deezer has no playable matches
+	if hasAI {
+		candidates, err := h.aiClient.GenerateBatch(r.Context(), aiCfg, aiReq)
 		if err == nil && len(candidates) > 0 {
 			songs := h.lrc.EnrichBatch(r.Context(), candidates, 8)
-			log.Printf("ai batch stats: candidates=%d lrclib_matched=%d", len(candidates), len(songs))
+			log.Printf("ai direct batch stats: candidates=%d lrclib_matched=%d", len(candidates), len(songs))
 			if len(songs) > 0 {
 				writeJSON(w, http.StatusOK, batchResponseBody{
 					Source: "ai",
@@ -150,25 +229,55 @@ func (h *Handler) handleBatch(w http.ResponseWriter, r *http.Request) {
 				})
 				return
 			}
-			// AI succeeded but LRCLIB returned no matches
 			log.Printf("ai batch ok (%d candidates) but lrclib returned 0 matches", len(candidates))
-			h.writeFallback(w, req, "Lirik dari LRCLIB tidak ditemukan untuk batch AI ini; menggunakan katalog lokal sementara.")
+			h.writeFallback(w, req, maxPerArtist, "Lirik dari LRCLIB tidak ditemukan untuk batch ini; menggunakan katalog lokal sementara.")
 			return
 		}
-		notice := "Gagal menghubungi AI; beralih ke katalog lokal."
+		notice := "Gagal menghubungi Deezer & AI; beralih ke katalog lokal."
 		if err != nil {
 			log.Printf("ai batch failed (base=%s model=%s): %v", aiCfg.BaseURL, aiCfg.Model, err)
-			notice = fmt.Sprintf("AI gagal (%s); beralih ke katalog lokal.", err.Error())
+			notice = fmt.Sprintf("Deezer tidak menemukan kecocokan & AI gagal (%s); beralih ke katalog lokal.", err.Error())
 		}
-		h.writeFallback(w, req, notice)
+		h.writeFallback(w, req, maxPerArtist, notice)
 		return
 	}
 
-	notice := ""
-	if strings.TrimSpace(req.CustomPrompt) != "" {
-		notice = "API Key AI belum diisi, jadi prompt bebas memakai katalog lokal. Isi API Key di Pengaturan AI untuk mode AI penuh."
+	// 3. Final fallback to embedded local catalog
+	h.writeFallback(w, req, maxPerArtist, "Tidak dapat memuat lagu dari Deezer/LRCLIB; menggunakan katalog lokal sementara.")
+}
+
+func tracksToCandidates(tracks []deezer.Track, req batchRequestBody) []ai.Candidate {
+	region := strings.TrimSpace(req.Region)
+	if region == "" || strings.EqualFold(region, "Semua") {
+		region = "Campuran"
 	}
-	h.writeFallback(w, req, notice)
+	genre := strings.TrimSpace(req.Genre)
+	if genre == "" || strings.EqualFold(genre, "Semua") {
+		genre = "Musik"
+	}
+	subgenre := strings.TrimSpace(req.Subgenre)
+	if strings.EqualFold(subgenre, "Semua") {
+		subgenre = ""
+	}
+	out := make([]ai.Candidate, 0, len(tracks))
+	for _, tr := range tracks {
+		out = append(out, ai.Candidate{
+			Title:    tr.Title,
+			Artist:   tr.Artist,
+			Region:   region,
+			Genre:    genre,
+			Subgenre: subgenre,
+		})
+	}
+	return out
+}
+
+func trimCandidates(candidates []ai.Candidate, maxPerArtist, limit int) []ai.Candidate {
+	limited := ai.ApplyArtistLimit(candidates, maxPerArtist)
+	if limit > 0 && len(limited) > limit {
+		limited = limited[:limit]
+	}
+	return limited
 }
 
 func (h *Handler) resolveAIConfig(override *ai.Config) ai.Config {
@@ -191,7 +300,7 @@ func (h *Handler) resolveAIConfig(override *ai.Config) ai.Config {
 	return cfg
 }
 
-func (h *Handler) writeFallback(w http.ResponseWriter, req batchRequestBody, notice string) {
+func (h *Handler) writeFallback(w http.ResponseWriter, req batchRequestBody, maxPerArtist int, notice string) {
 	songs := fallback.Pick(fallback.Filter{
 		Region:        req.Region,
 		Genre:         req.Genre,
@@ -201,6 +310,21 @@ func (h *Handler) writeFallback(w http.ResponseWriter, req batchRequestBody, not
 		ExcludeTitles: req.ExcludeTitles,
 		CurrentYear:   time.Now().Year(),
 	})
+	if maxPerArtist > 0 {
+		counts := make(map[string]int, len(songs))
+		filtered := make([]fallback.Song, 0, len(songs))
+		for _, s := range songs {
+			key := strings.ToLower(strings.TrimSpace(s.Artist))
+			if counts[key] >= maxPerArtist {
+				continue
+			}
+			counts[key]++
+			filtered = append(filtered, s)
+		}
+		if len(filtered) > 0 {
+			songs = filtered
+		}
+	}
 	writeJSON(w, http.StatusOK, batchResponseBody{
 		Source: "fallback",
 		Notice: notice,

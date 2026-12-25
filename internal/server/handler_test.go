@@ -3,10 +3,16 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"testing/fstest"
+
+	"tebak-lagu/internal/ai"
+	"tebak-lagu/internal/deezer"
+	"tebak-lagu/internal/lyrics"
 )
 
 func TestHealthAndConfigEndpoints(t *testing.T) {
@@ -42,7 +48,13 @@ func TestHealthAndConfigEndpoints(t *testing.T) {
 }
 
 func TestBatchFallbackWhenNoKey(t *testing.T) {
-	h := NewHandler(ServerConfig{}, nil, nil, nil)
+	failSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer failSrv.Close()
+
+	h := NewHandler(ServerConfig{}, nil, nil, &lyrics.Client{BaseURL: failSrv.URL, HTTPClient: failSrv.Client()})
+	h.SetDeezerClient(&deezer.Client{BaseURL: failSrv.URL, HTTPClient: failSrv.Client()})
 
 	body := []byte(`{"region":"Indonesia","genre":"Pop","era":"3 Tahun Terakhir"}`)
 	rec := httptest.NewRecorder()
@@ -60,6 +72,79 @@ func TestBatchFallbackWhenNoKey(t *testing.T) {
 	}
 	if len(resp.Songs) == 0 {
 		t.Fatal("expected fallback songs to be non-empty")
+	}
+}
+
+func TestBatchDeezerPlusAICurationAndArtistLimit(t *testing.T) {
+	// Mock Deezer returning 25 tracks (triggers AI curation because > 20)
+	deezerSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/search/playlist":
+			_, _ = w.Write([]byte(`{"data":[{"id":77,"title":"Hipdut","nb_tracks":25}]}`))
+		case "/playlist/77/tracks":
+			var items []string
+			for i := 1; i <= 25; i++ {
+				artist := fmt.Sprintf("Artist %d", i%5)
+				items = append(items, fmt.Sprintf(`{"title":"Track %d","artist":{"name":"%s"}}`, i, artist))
+			}
+			_, _ = w.Write([]byte(`{"data":[` + strings.Join(items, ",") + `]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer deezerSrv.Close()
+
+	// Mock LRCLIB returning valid Indonesian lyrics for any track
+	lrcSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"trackName":"Track","artistName":"Artist","plainLyrics":"Ini baris lirik pertama yang panjang\nIni baris lirik kedua yang panjang\nIni baris lirik ketiga yang panjang"}`))
+	}))
+	defer lrcSrv.Close()
+
+	// Mock OpenAI-compatible server: 1st call plans queries, 2nd call curates indices
+	aiCalls := 0
+	aiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		aiCalls++
+		if aiCalls == 1 {
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"[\"hipdut\"]"}}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"[0,1,2,3,4,5,6,7,8,9]"}}]}`))
+	}))
+	defer aiSrv.Close()
+
+	h := NewHandler(ServerConfig{
+		DefaultBaseURL: aiSrv.URL,
+		DefaultModel:   "mock-model",
+		DefaultAPIKey:  "test-key",
+	}, nil, &ai.Client{HTTPClient: aiSrv.Client()}, &lyrics.Client{BaseURL: lrcSrv.URL, HTTPClient: lrcSrv.Client()})
+	h.SetDeezerClient(&deezer.Client{BaseURL: deezerSrv.URL, HTTPClient: deezerSrv.Client()})
+
+	body := []byte(`{"customPrompt":"hipdut indonesia","maxPerArtist":1}`)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/songs/batch", bytes.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+
+	var resp batchResponseBody
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("invalid JSON: %v", err)
+	}
+	if resp.Source != "deezer+ai" {
+		t.Fatalf("expected source=deezer+ai, got %q", resp.Source)
+	}
+	if aiCalls != 2 {
+		t.Fatalf("expected 2 AI calls (plan + curate), got %d", aiCalls)
+	}
+	if len(resp.Songs) == 0 || len(resp.Songs) > 5 {
+		t.Fatalf("expected 1..5 unique-artist songs, got %d", len(resp.Songs))
+	}
+	seenArtists := make(map[string]bool)
+	for _, s := range resp.Songs {
+		if seenArtists[s.Artist] {
+			t.Fatalf("duplicate artist %q despite maxPerArtist=1", s.Artist)
+		}
+		seenArtists[s.Artist] = true
 	}
 }
 

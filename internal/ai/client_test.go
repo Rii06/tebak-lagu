@@ -39,7 +39,7 @@ func TestParseCandidatesFencedAndDedup(t *testing.T) {
 		]` +
 		"\n```"
 
-	got, err := ParseCandidates(raw, []string{"komang"})
+	got, err := ParseCandidates(raw, []string{"komang"}, 1)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -51,6 +51,15 @@ func TestParseCandidatesFencedAndDedup(t *testing.T) {
 	}
 	if got[1].Lang != "id" {
 		t.Fatalf("expected normalized lang 'id', got %q", got[1].Lang)
+	}
+
+	// With maxPerArtist=2, both Mahalini tracks should be kept
+	got2, err := ParseCandidates(raw, []string{"komang"}, 2)
+	if err != nil {
+		t.Fatalf("unexpected error with maxPerArtist=2: %v", err)
+	}
+	if len(got2) != 3 {
+		t.Fatalf("expected 3 candidates with maxPerArtist=2, got %d", len(got2))
 	}
 }
 
@@ -70,11 +79,29 @@ func TestResolveChatEndpoint(t *testing.T) {
 func TestParseCandidatesWithThinkAndObjectWrapper(t *testing.T) {
 	raw := "<think>Saya akan memilih lagu pop Indonesia terbaru [draft]</think>\n" +
 		`{"songs":[{"title":"Gala Bunga Matahari","artist":"Sal Priadi","year":2024,"region":"Indonesia","genre":"Pop","subgenre":"Indie Pop","lang":"id"}]}`
-	got, err := ParseCandidates(raw, nil)
+	got, err := ParseCandidates(raw, nil, 1)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if len(got) != 1 || got[0].Title != "Gala Bunga Matahari" {
 		t.Fatalf("unexpected candidates: %+v", got)
+	}
+}
+
+func TestParseQueryListAndCuratedIndices(t *testing.T) {
+	qs, err := ParseQueryList("```json\n[\"hipdut\", \"hip hop dangdut\", \"hipdut\"]\n```")
+	if err != nil {
+		t.Fatalf("ParseQueryList error: %v", err)
+	}
+	if len(qs) != 2 || qs[0] != "hipdut" {
+		t.Fatalf("unexpected queries: %v", qs)
+	}
+
+	idx, err := ParseCuratedIndices("Pilihan: [2, 0, 99, 2, -1, 1]", 5)
+	if err != nil {
+		t.Fatalf("ParseCuratedIndices error: %v", err)
+	}
+	if len(idx) != 3 || idx[0] != 2 || idx[1] != 0 || idx[2] != 1 {
+		t.Fatalf("unexpected indices: %v", idx)
 	}
 }

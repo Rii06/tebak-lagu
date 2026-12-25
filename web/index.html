@@ -46,19 +46,21 @@
         </div>
 
         <div class="field">
-          <label for="customPrompt">Prompt Bebas AI <span class="hint">(opsional — prioritas utama jika diisi)</span></label>
+          <label for="customPrompt">Tema / Kata Kunci / Prompt <span class="hint">(opsional — dipadukan dengan filter di bawah)</span></label>
           <div class="prompt-row">
             <input
               type="text"
               id="customPrompt"
-              placeholder="Contoh: Lagu pop Indonesia 3 tahun terakhir yang viral"
+              placeholder="Contoh: hipdut indonesia, hip hop indonesia, atau lagu galau 2000an"
               autocomplete="off"
             />
             <button type="button" id="clearPromptBtn" class="btn btn-ghost btn-sm" title="Hapus prompt">✕</button>
           </div>
           <div class="chips" id="presetChips">
+            <button type="button" class="chip" data-prompt="hipdut indonesia" data-region="Indonesia" data-genre="Dangdut/Koplo" data-era="3 Tahun Terakhir">Hipdut Viral</button>
             <button type="button" class="chip" data-prompt="Lagu pop Indonesia 3 tahun terakhir" data-region="Indonesia" data-genre="Pop" data-era="3 Tahun Terakhir">Pop Indo 3 Thn Terakhir</button>
             <button type="button" class="chip" data-prompt="Lagu band galau Indonesia era 2000an" data-region="Indonesia" data-genre="Rock" data-era="2000-an">Galau Indo 2000an</button>
+            <button type="button" class="chip" data-prompt="hip hop indonesia" data-region="Indonesia" data-genre="R&B/Hip-Hop" data-era="Semua Era">Hip-Hop Indo</button>
             <button type="button" class="chip" data-prompt="Lagu Barat populer 3 tahun terakhir yang viral di TikTok" data-region="Barat" data-genre="Pop" data-era="3 Tahun Terakhir">Barat Viral</button>
             <button type="button" class="chip" data-prompt="Lagu K-Pop populer generasi 3 dan 4" data-region="K-Pop" data-genre="Pop" data-era="Semua Era">K-Pop Gen 3 &amp; 4</button>
             <button type="button" class="chip" data-prompt="Opening anime shounen legendaris dan populer" data-region="J-Pop/Anime" data-genre="OST/Anime" data-era="Semua Era">OST Anime</button>
@@ -121,6 +123,23 @@
               <option value="Agak Susah / Deep Cut">Agak Susah</option>
             </select>
           </div>
+        </div>
+
+        <div class="rules-row">
+          <div class="field rule-field">
+            <label for="maxPerArtistSelect">Maks. Lagu / Artis <span class="hint">(per batch)</span></label>
+            <select id="maxPerArtistSelect">
+              <option value="1" selected>1 lagu (Paling Variatif)</option>
+              <option value="2">2 lagu</option>
+              <option value="3">3 lagu</option>
+              <option value="0">Bebas (Cocok untuk 1 artis)</option>
+            </select>
+          </div>
+
+          <label class="rule-check">
+            <input type="checkbox" id="avoidNonOriginalCheck" checked />
+            <span>Hindari versi Live / Karaoke / Cover</span>
+          </label>
         </div>
 
         <div class="cta-row">
