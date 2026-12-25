@@ -57,7 +57,7 @@
   const subgenreSelect = $("subgenreSelect");
   const eraSelect = $("eraSelect");
   const difficultySelect = $("difficultySelect");
-  const maxPerArtistSelect = $("maxPerArtistSelect");
+  const maxPerArtistInput = $("maxPerArtistInput");
   const avoidNonOriginalCheck = $("avoidNonOriginalCheck");
   const searchSongsBtn = $("searchSongsBtn");
   const nextSongBtn = $("nextSongBtn");
@@ -147,6 +147,8 @@
   }
 
   function currentFilterPayload() {
+    const rawMax = Number(maxPerArtistInput.value);
+    const maxPerArtist = Number.isFinite(rawMax) && rawMax > 0 ? Math.floor(rawMax) : 0;
     return {
       region: regionSelect.value,
       genre: genreSelect.value,
@@ -154,7 +156,7 @@
       era: eraSelect.value,
       difficulty: difficultySelect.value,
       customPrompt: customPrompt.value.trim(),
-      maxPerArtist: Number(maxPerArtistSelect.value),
+      maxPerArtist,
       avoidNonOriginal: avoidNonOriginalCheck.checked,
     };
   }
@@ -402,9 +404,10 @@
     updateSubgenres();
     invalidateQueueIfFilterChanged();
   });
-  [regionSelect, subgenreSelect, eraSelect, difficultySelect, maxPerArtistSelect, avoidNonOriginalCheck].forEach((el) =>
+  [regionSelect, subgenreSelect, eraSelect, difficultySelect, maxPerArtistInput, avoidNonOriginalCheck].forEach((el) =>
     el.addEventListener("change", invalidateQueueIfFilterChanged)
   );
+  maxPerArtistInput.addEventListener("input", invalidateQueueIfFilterChanged);
   customPrompt.addEventListener("input", invalidateQueueIfFilterChanged);
 
   clearPromptBtn.addEventListener("click", () => {

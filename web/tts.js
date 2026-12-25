@@ -31,19 +31,32 @@ window.RobotTTS = (() => {
     }
   }
 
+  const FEMALE_VOICE_RE =
+    /\b(female|woman|gadis|damayanti|google bahasa indonesia|google uk english female|google us english|google 한국의|google 日本語|zira|aria|jenny|emma|ava|samantha|victoria|karen|moira|tessa|fiona|serena|hazel|susan|sonia|libby|sunhi|yuna|sora|heami|nanami|haruka|kyoko|o-ren|ayumi|sayaka)\b/i;
+
+  const MALE_VOICE_RE =
+    /\b(male|man|ardi|david|mark|guy|george|daniel|alex|fred|ryan|eric|christopher|andrew|brian|injoon|keita|ichiro|otoya|takumi|google uk english male)\b/i;
+
   function pickVoice(targetLang) {
     if (!voices.length) loadVoices();
     const prefix = targetLang.toLowerCase().slice(0, 2);
     const matching = voices.filter((v) =>
       (v.lang || "").toLowerCase().startsWith(prefix)
     );
-    if (matching.length > 0) {
-      const preferred = matching.find((v) =>
-        /google|microsoft|damayanti|gadiz/i.test(v.name)
-      );
-      return preferred || matching[0];
-    }
-    return null;
+    if (matching.length === 0) return null;
+
+    // 1. Prefer known female voices across Chrome/Edge/Windows/macOS/Android
+    const female = matching.find(
+      (v) => FEMALE_VOICE_RE.test(v.name) && !MALE_VOICE_RE.test(v.name)
+    );
+    if (female) return female;
+
+    // 2. Otherwise avoid known male voices
+    const nonMale = matching.find((v) => !MALE_VOICE_RE.test(v.name));
+    if (nonMale) return nonMale;
+
+    // 3. Fallback to first available voice for the language
+    return matching[0];
   }
 
   function isSupported() {
