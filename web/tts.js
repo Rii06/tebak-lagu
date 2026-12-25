@@ -5,6 +5,7 @@ window.RobotTTS = (() => {
   let status = "idle"; // "idle" | "playing" | "paused"
   let activeVoiceLabel = "";
   let callbacks = {};
+  let sessionId = 0;
 
   function loadVoices() {
     if (!synth) return;
@@ -37,26 +38,62 @@ window.RobotTTS = (() => {
   const MALE_VOICE_RE =
     /\b(male|man|ardi|david|mark|guy|george|daniel|alex|fred|ryan|eric|christopher|andrew|brian|injoon|keita|ichiro|otoya|takumi|google uk english male)\b/i;
 
-  function pickVoice(targetLang) {
+  // Returns an ordered list of candidate voices (female first, then non-male, then remaining,
+  // and finally null for browser-default fallback) so playback can auto-recover on synthesis-failed.
+  function rankVoices(targetLang) {
     if (!voices.length) loadVoices();
     const prefix = targetLang.toLowerCase().slice(0, 2);
     const matching = voices.filter((v) =>
       (v.lang || "").toLowerCase().startsWith(prefix)
     );
-    if (matching.length === 0) return null;
 
-    // 1. Prefer known female voices across Chrome/Edge/Windows/macOS/Android
-    const female = matching.find(
-      (v) => FEMALE_VOICE_RE.test(v.name) && !MALE_VOICE_RE.test(v.name)
-    );
-    if (female) return female;
+    const female = [];
+    const nonMale = [];
+    const rest = [];
+    for (const v of matching) {
+      if (FEMALE_VOICE_RE.test(v.name) && !MALE_VOICE_RE.test(v.name)) {
+        female.push(v);
+      } else if (!MALE_VOICE_RE.test(v.name)) {
+        nonMale.push(v);
+      } else {
+        rest.push(v);
+      }
+    }
 
-    // 2. Otherwise avoid known male voices
-    const nonMale = matching.find((v) => !MALE_VOICE_RE.test(v.name));
-    if (nonMale) return nonMale;
+    // Within each tier, keep localService voices as easy fallbacks after online/preferred ones
+    const ordered = [...female, ...nonMale, ...rest, null];
+    const seen = new Set();
+    return ordered.filter((v) => {
+      const key = v ? `${v.name}|${v.lang}` : "__default__";
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
 
-    // 3. Fallback to first available voice for the language
-    return matching[0];
+  // Splits lyrics into short chunks (~2 lines / <=140 chars) to avoid Chrome/Edge
+  // cloud TTS synthesis-failed errors on long utterances.
+  function splitChunks(text) {
+    const lines = (text || "")
+      .split(/\r?\n+/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length === 0) return [];
+
+    const chunks = [];
+    let buf = "";
+    for (const line of lines) {
+      if (!buf) {
+        buf = line;
+      } else if (buf.length + line.length + 2 <= 140) {
+        buf += ", " + line;
+      } else {
+        chunks.push(buf);
+        buf = line;
+      }
+    }
+    if (buf) chunks.push(buf);
+    return chunks;
   }
 
   function isSupported() {
@@ -68,6 +105,7 @@ window.RobotTTS = (() => {
   }
 
   function stop() {
+    sessionId++;
     status = "idle";
     activeVoiceLabel = "";
     if (synth) synth.cancel();
@@ -93,40 +131,82 @@ window.RobotTTS = (() => {
       return;
     }
 
+    const chunks = splitChunks(text);
+    if (chunks.length === 0) {
+      if (onError) onError("Lirik kosong.");
+      return;
+    }
+
+    const mySession = ++sessionId;
+    const wasActive = synth.speaking || synth.pending;
     synth.cancel();
     callbacks = { onStart, onPause, onResume, onEnd, onError };
 
     const targetLang = forceIndo ? "id-ID" : langToBCP47(lang);
-    const voice = pickVoice(targetLang);
-    activeVoiceLabel = voice ? `${voice.name} (${voice.lang})` : targetLang;
+    const candidates = rankVoices(targetLang);
+    let voiceIdx = 0;
+    let chunkIdx = 0;
+    let startedNotified = false;
 
-    // Join lines with commas so the robot reads smoothly with tiny flat pauses
-    const spokenText = (text || "").replace(/\n+/g, ", ");
-    const utter = new SpeechSynthesisUtterance(spokenText);
-    utter.lang = voice ? voice.lang : targetLang;
-    if (voice) utter.voice = voice;
-    utter.rate = Number(rate) || 1.0;
-    utter.pitch = Number(pitch) || 1.0;
+    const speakChunk = () => {
+      if (mySession !== sessionId) return;
 
-    utter.onstart = () => {
+      const voice = candidates[voiceIdx];
+      activeVoiceLabel = voice ? `${voice.name} (${voice.lang})` : `${targetLang} (default)`;
+
+      const utter = new SpeechSynthesisUtterance(chunks[chunkIdx]);
+      utter.lang = voice ? voice.lang : targetLang;
+      if (voice) utter.voice = voice;
+      utter.rate = Number(rate) || 1.0;
+      utter.pitch = Number(pitch) || 1.0;
+
+      utter.onstart = () => {
+        if (mySession !== sessionId) return;
+        status = "playing";
+        if (!startedNotified) {
+          startedNotified = true;
+          if (callbacks.onStart) callbacks.onStart(activeVoiceLabel);
+        }
+      };
+
+      utter.onend = () => {
+        if (mySession !== sessionId) return;
+        chunkIdx++;
+        if (chunkIdx < chunks.length) {
+          speakChunk();
+        } else {
+          status = "idle";
+          if (callbacks.onEnd) callbacks.onEnd();
+        }
+      };
+
+      utter.onerror = (ev) => {
+        if (mySession !== sessionId) return;
+        if (ev.error === "canceled" || ev.error === "interrupted") {
+          return;
+        }
+        // Auto-fallback to next available voice on synthesis-failed / network errors
+        if (voiceIdx + 1 < candidates.length) {
+          voiceIdx++;
+          startedNotified = false;
+          synth.cancel();
+          setTimeout(speakChunk, 40);
+          return;
+        }
+        status = "idle";
+        if (callbacks.onError) callbacks.onError(`Gagal memutar suara (${ev.error || "unknown"})`);
+      };
+
       status = "playing";
-      if (callbacks.onStart) callbacks.onStart(activeVoiceLabel);
-    };
-    utter.onend = () => {
-      status = "idle";
-      if (callbacks.onEnd) callbacks.onEnd();
-    };
-    utter.onerror = (ev) => {
-      status = "idle";
-      if (ev.error === "canceled" || ev.error === "interrupted") {
-        if (callbacks.onEnd) callbacks.onEnd();
-        return;
-      }
-      if (callbacks.onError) callbacks.onError(`Gagal memutar suara (${ev.error || "unknown"})`);
+      synth.speak(utter);
     };
 
-    status = "playing";
-    synth.speak(utter);
+    // Short delay after cancel() avoids Chrome/Edge same-tick synthesis-failed bug
+    if (wasActive) {
+      setTimeout(speakChunk, 40);
+    } else {
+      speakChunk();
+    }
   }
 
   return { isSupported, getState, speak, pause, resume, stop };
